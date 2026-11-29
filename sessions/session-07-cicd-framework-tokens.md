@@ -1058,10 +1058,11 @@ jobs:
 
 `runs-on: ubuntu-latest`인 잡(CI의 빌드·테스트)은 GitHub의 클라우드 러너가 가져가므로 이 PC의 러너는 계속 Idle입니다. 일감을 받는 동안 Runners 목록의 상태가 **Active**로 바뀝니다.
 
-**러너 시험용 워크플로우** (배포 워크플로우를 만들기 전에 러너가 일감을 받는지만 확인)
+**러너 시험용 워크플로우** (배포 워크플로우를 만들기 전에 러너가 일감을 받는지, ③ 준비가 됐는지 확인)
 
 ```yaml
-# .github/workflows/runner-check.yml — 스테이징 PC의 러너가 일감을 받는지 확인 (아무것도 바꾸지 않는다)
+# .github/workflows/runner-check.yml — 스테이징 PC의 러너가 일감을 받는지, 7-1 ③ 준비가 됐는지 확인 (아무것도 바꾸지 않는다)
+# run: 안의 문자열은 영어로 쓴다 (Windows PowerShell 5.1이 스크립트 파일의 한글을 깨뜨릴 수 있다)
 name: Runner check
 
 on:
@@ -1076,24 +1077,47 @@ jobs:
     runs-on: [self-hosted, windows, eduhub-staging]
     timeout-minutes: 5
     steps:
-      - name: 어느 PC, 어느 계정에서 도는지
+      - name: 1. Runner - which PC and account
         shell: powershell
         run: |
-          "PC: $env:COMPUTERNAME"
-          "계정: $(whoami)"
-          "작업 폴더: $(Get-Location)"
-          "PowerShell: $($PSVersionTable.PSVersion)"
-      - name: 배포에 필요한 것이 있는지
-        shell: cmd
+          "PC:      $env:COMPUTERNAME"
+          "Account: $(whoami)"
+          "Workdir: $(Get-Location)"
+          "PS:      $($PSVersionTable.PSVersion)"
+
+      - name: 2. Prerequisites from 7-1 step 3 - Java 21, EduHubBackend task
+        shell: powershell
         run: |
-          java -version
-          schtasks /query /tn EduHubBackend
+          $ok = $true
+          $java = Get-Command java.exe -ErrorAction SilentlyContinue
+          if ($java) {
+            "java: $($java.Source)"
+            cmd /c "java -version 2>&1"
+          } else {
+            "java: NOT FOUND - install JDK 21 on the system PATH, then restart the runner service"
+            $ok = $false
+          }
+          $task = Get-ScheduledTask -TaskName EduHubBackend -ErrorAction SilentlyContinue
+          if ($task) {
+            "task: EduHubBackend ($($task.State)), runs as $($task.Principal.UserId)"
+          } else {
+            "task: EduHubBackend NOT FOUND (or this account cannot see it) - run scripts\register-backend-task.ps1"
+            $ok = $false
+          }
+          if (-not $ok) { exit 1 }
 ```
 
 1. 이 파일을 PR로 `main`에 병합합니다 (수동 실행 버튼은 기본 브랜치의 워크플로우에만 생긴다)
 2. **Actions** → 왼쪽 **Runner check** → **Run workflow**
-3. 몇 초 안에 Runners 목록에서 러너가 **Active**가 되고, 잡 로그에 스테이징 PC의 이름과 러너 서비스 계정(`eduhub-runner` 등)이 찍히면 성공
-4. `java -version`이나 `EduHubBackend` 확인에서 실패하면, ③의 준비가 아직인 것입니다 (③을 끝낸 뒤 다시 실행)
+3. 실행 기록을 열어 단계별로 봅니다
+
+| 단계 | 지금(② 직후) | ③을 마친 뒤 |
+|---|---|---|
+| `1. Runner …` | ✅ 스테이징 PC 이름과 러너 서비스 계정이 찍힌다 → **러너는 정상** | ✅ |
+| `2. Prerequisites …` | ❌ `java: NOT FOUND` 또는 `task: EduHubBackend NOT FOUND` → **정상입니다.** ③을 아직 하지 않았다 | ✅ java 경로·버전, `EduHubBackend (Ready)` |
+
+- 잡이 시작조차 하지 않고 `Waiting for a runner…`이면 이름표(`eduhub-staging`) 문제입니다 (위의 "Idle인데 일감은 언제 오나" 표)
+- `1.`의 `Account`를 적어 둡니다. ③에서 작업을 등록할 때 **이 계정**을 씁니다 (`nt authority\network service`로 나오면 아래 ③의 ⚠️)
 
 > ✅ 이 시험용 워크플로우는 actionlint 1.7로 검사했습니다(러너 이름표 `eduhub-staging`은 `.github/actionlint.yaml`에 등록). ⚠️ 실제 Windows 러너에서 실행하지는 못했습니다.
 4. 이 PC에서 저장소의 `.ps1`이 실행되도록 실행 정책 확인: `Get-ExecutionPolicy -List` (Windows PC의 기본값은 스크립트를 막는 경우가 많다. 팀이 판단해 `RemoteSigned` 등으로)
@@ -1102,15 +1126,55 @@ jobs:
 
 **③ 백엔드를 실행할 작업 등록 (한 번만)**
 
-1. 스테이징 PC에 **JDK 21** 설치 (`java -version`으로 확인)와 스테이징 DB 준비 (스테이징 PC의 PostgreSQL 또는 강사가 제공하는 교육용 DB)
+1. 스테이징 PC에 **JDK 21** 설치 후 `java -version`으로 확인. 스테이징 DB 준비 (스테이징 PC의 PostgreSQL 또는 강사가 제공하는 교육용 DB)
+   - JDK는 **모든 사용자**용으로 설치해 `java`가 **시스템** PATH에 들어가게 합니다 (내 계정 PATH에만 있으면 러너 서비스 계정은 찾지 못한다)
+   - 설치한 뒤 **러너 서비스를 다시 시작**합니다. 서비스는 시작할 때의 PATH를 계속 쓰기 때문입니다: 관리자 PowerShell에서 `Get-Service actions.runner.* | Restart-Service`
 2. 6회차에서 손으로 띄워 둔 백엔드가 있으면 끕니다 (8080을 함께 쓸 수 없다)
-3. **관리자 PowerShell**에서 저장소의 `scripts\register-backend-task.ps1`을 실행합니다 (7-2에서 Claude와 함께 만든 뒤 실행해도 된다)
+3. **작업 등록 스크립트 만들기**: 이 스크립트는 7-2의 배포 워크플로우보다 **먼저** 필요하므로 여기서 만듭니다. 저장소에 `scripts/register-backend-task.ps1`로 아래 내용을 그대로 만들어 커밋합니다 (직접 만들거나, Claude에게 "7회차 7-1 ③의 스크립트를 그대로 만들어줘"). 런북(Step 8)에서도 씁니다.
 
 ```powershell
-.\scripts\register-backend-task.ps1 -Root C:\eduhub-staging\backend -User eduhub-runner
+# scripts/register-backend-task.ps1 — 스테이징 PC에서 사람이 한 번만 실행: 백엔드를 실행할 작업 스케줄러 작업을 등록한다
+# 관리자 PowerShell에서: .\scripts\register-backend-task.ps1 -Root C:\eduhub-staging\backend -User <러너 서비스 계정>
+# PC가 켜지면 자동으로 시작하고, 죽으면 1분 뒤 다시 시작한다. 배포 스크립트는 이 작업을 멈추고(Stop) 켠다(Start).
+param(
+    [string]$Root = (Join-Path $PSScriptRoot '..\run\backend'),
+    [string]$TaskName = 'EduHubBackend',
+    [string]$JavaExe = (Get-Command java.exe).Source,      # JDK 21의 java.exe
+    [string]$SpringProfile = 'staging',
+    [Parameter(Mandatory = $true)][string]$User             # self-hosted runner 서비스와 같은 계정을 권장
+)
+$ErrorActionPreference = 'Stop'
+$Root = (New-Item -ItemType Directory -Force -Path $Root).FullName
+New-Item -ItemType Directory -Force -Path (Join-Path $Root 'releases'), (Join-Path $Root 'logs'), (Join-Path $Root 'config') | Out-Null
+
+$argLine = "-jar `"$Root\current.jar`" --spring.profiles.active=$SpringProfile --logging.file.name=`"$Root\logs\eduhub.log`""
+$action = New-ScheduledTaskAction -Execute $JavaExe -Argument $argLine -WorkingDirectory $Root
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
+    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+$cred = Get-Credential -UserName $User -Message "작업을 실행할 계정($User)의 비밀번호"
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
+    -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Limited -Force | Out-Null
+Write-Host "등록 완료: 작업 '$TaskName' → $JavaExe $argLine (작업 폴더 $Root)"
+Write-Host "처음 한 번은 jar가 없으므로 배포 스크립트(deploy-backend.ps1 -Jar ...)로 첫 버전을 배포하세요."
 ```
 
+4. 스테이징 PC에서 **관리자 PowerShell**로 실행합니다. 저장소를 클론해 두었으면 그 폴더에서, 아니면 이 파일만 복사해 둔 폴더에서 실행합니다. `-User`에는 ②의 `Runner check` 1단계에 찍힌 **러너 서비스 계정**을 씁니다
+
+```powershell
+cd C:\work\eduhub        # 저장소를 클론한 폴더 (또는 스크립트를 복사한 폴더)
+powershell -ExecutionPolicy Bypass -File .\scripts\register-backend-task.ps1 -Root C:\eduhub-staging\backend -User eduhub-runner
+# 비밀번호를 묻는 창이 뜨면 eduhub-runner 계정의 비밀번호
+```
+
+5. 확인: `Get-ScheduledTask -TaskName EduHubBackend | Select-Object TaskName, State` → `Ready` (jar가 아직 없으므로 실행 중이 아닌 것이 정상)
+6. ②의 **Runner check**를 다시 실행해 `2. Prerequisites`까지 ✅인지 봅니다
+
 작업 스케줄러에 `EduHubBackend` 작업이 생기고, PC가 켜지면 `java -jar C:\eduhub-staging\backend\current.jar --spring.profiles.active=staging`을 실행합니다(죽으면 1분 뒤 다시 시작). 처음에는 jar가 없으므로 7-2의 첫 배포가 jar를 놓고 작업을 시작합니다.
+
+> ⚠️ **러너 서비스 계정이 `NT AUTHORITY\NETWORK SERVICE`라면**: `config.cmd`에서 계정을 묻는 질문에 Enter만 누르면 기본값인 이 계정이 됩니다. 이 계정에는 비밀번호가 없어 위 스크립트(비밀번호로 작업 등록)를 쓸 수 없고, 배포 잡이 작업을 멈추고 켜는 권한도 따로 맞춰야 합니다. 교재는 **전용 계정**을 기준으로 하므로, 러너를 지우고(`.\config.cmd remove --token <제거 토큰>`) 다시 `config.cmd`를 실행해 계정 질문에 `eduhub-runner`(로컬 계정을 먼저 만든다)를 입력합니다.
+
+> ⚠️ 이 교재 환경에서는 Windows를 쓸 수 없어 위 스크립트와 서비스 재시작 명령을 **실행해 보지 못했습니다.** `Register-ScheduledTask` 등은 Windows 기본 명령입니다. 수업 전에 스테이징 PC 한 대에서 4~6을 한 번 해 봅니다.
 
 > 💡 **러너는 서비스, 백엔드는 작업 스케줄러: 서로 다른 프로그램입니다.** 스테이징 PC에서 늘 돌아야 하는 것은 둘입니다.
 >
@@ -1129,7 +1193,7 @@ jobs:
 
 ```text
 [목표] main에 backend가 바뀌어 병합되면 jar를 한 번 빌드하고, 사람 승인 후 스테이징 PC에 배포하는 워크플로우를 만들려고 해
-[위치] .github/workflows/deploy-backend.yml, scripts/deploy-backend.ps1, scripts/register-backend-task.ps1 (모두 새 파일)
+[위치] .github/workflows/deploy-backend.yml, scripts/deploy-backend.ps1 (새 파일). 작업 스케줄러 작업은 7-1 ③의 scripts/register-backend-task.ps1로 이미 등록됨
 [범위]
 - build 잡(ubuntu): bootJar → eduhub-<커밋 SHA 앞 12자리>.jar로 이름을 바꿔 결과물(backend-jar, 30일)로 업로드
 - deploy 잡: runs-on [self-hosted, windows, eduhub-staging], environment: staging (필수 승인자 설정됨).
@@ -1139,7 +1203,6 @@ jobs:
   바꾼 뒤 다시 시작, /api/health가 응답하지 않으면 이전 버전과 이전 설정으로 자동 복구. 롤백은 한 단계만.
   staging 비밀 값(DB_URL, DB_USERNAME, DB_PASSWORD, EDUHUB_JWT_SECRET)과 EDUHUB_WEB_ROOT가 넘어오면 <Root>\config\application.properties로 쓴다
   (넘어오지 않으면 기존 파일 그대로 → 사람이 런북대로 실행할 때도 같은 스크립트)
-- register-backend-task.ps1: 사람이 한 번 실행. java -jar <Root>\current.jar --spring.profiles.active=staging, 작업 폴더 <Root>
 - 권한 최소(contents: read), 배포는 동시에 하나만(concurrency, 중간에 취소하지 않음), 입력값·비밀 값은 env로 넘긴다
 [하지 않는 것] 운영(production) 배포 잡, 운영 시크릿, Docker
 [완료 기준] actionlint 통과. Windows가 아니면 같은 순서의 bash 판(scripts/deploy-backend.sh)으로 배포·롤백·자동 복구를 실제로 실행해 본 결과 표
@@ -1382,38 +1445,6 @@ if (Switch-To $target) {
 $protect = @((Read-Mark 'current.txt'), (Read-Mark 'previous.txt')) | Where-Object { $_ } | ForEach-Object { "eduhub-$_.jar" }
 Get-ChildItem $releases -Filter 'eduhub-*.jar' | Sort-Object LastWriteTime -Descending |
     Select-Object -Skip $Keep | Where-Object { $protect -notcontains $_.Name } | Remove-Item
-```
-
-</details>
-
-<details>
-<summary>scripts/register-backend-task.ps1</summary>
-
-```powershell
-# scripts/register-backend-task.ps1 — 스테이징 PC에서 사람이 한 번만 실행: 백엔드를 실행할 작업 스케줄러 작업을 등록한다
-# 관리자 PowerShell에서: .\scripts\register-backend-task.ps1 -Root C:\eduhub-staging\backend -User <러너 서비스 계정>
-# PC가 켜지면 자동으로 시작하고, 죽으면 1분 뒤 다시 시작한다. 배포 스크립트는 이 작업을 멈추고(Stop) 켠다(Start).
-param(
-    [string]$Root = (Join-Path $PSScriptRoot '..\run\backend'),
-    [string]$TaskName = 'EduHubBackend',
-    [string]$JavaExe = (Get-Command java.exe).Source,      # JDK 21의 java.exe
-    [string]$SpringProfile = 'staging',
-    [Parameter(Mandatory = $true)][string]$User             # self-hosted runner 서비스와 같은 계정을 권장
-)
-$ErrorActionPreference = 'Stop'
-$Root = (New-Item -ItemType Directory -Force -Path $Root).FullName
-New-Item -ItemType Directory -Force -Path (Join-Path $Root 'releases'), (Join-Path $Root 'logs'), (Join-Path $Root 'config') | Out-Null
-
-$argLine = "-jar `"$Root\current.jar`" --spring.profiles.active=$SpringProfile --logging.file.name=`"$Root\logs\eduhub.log`""
-$action = New-ScheduledTaskAction -Execute $JavaExe -Argument $argLine -WorkingDirectory $Root
-$trigger = New-ScheduledTaskTrigger -AtStartup
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
-    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-$cred = Get-Credential -UserName $User -Message "작업을 실행할 계정($User)의 비밀번호"
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
-    -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Limited -Force | Out-Null
-Write-Host "등록 완료: 작업 '$TaskName' → $JavaExe $argLine (작업 폴더 $Root)"
-Write-Host "처음 한 번은 jar가 없으므로 배포 스크립트(deploy-backend.ps1 -Jar ...)로 첫 버전을 배포하세요."
 ```
 
 </details>
