@@ -18,7 +18,7 @@
 > - GitHub 저장소의 **Settings에 접근할 수 있는 권한**(팀에서 한 명 이상, 보통 저장소 관리자)
 > - 로컬에서 `cd backend && ./gradlew test`, `cd frontend && npm test`가 통과하는 상태
 > - (Testcontainers를 쓰는 팀) 로컬에 Docker Desktop. 스테이징 배포에는 Docker를 쓰지 않습니다
-> 🖥️ **슬라이드 덱(42장, 발표자 노트 포함)**: https://claude.ai/artifact/LvvMiWcYjq4uLrkB72hBEM — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
+> 🖥️ **슬라이드 덱(43장, 발표자 노트 포함)**: https://claude.ai/artifact/LvvMiWcYjq4uLrkB72hBEM — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
 
 ---
 
@@ -1046,6 +1046,56 @@ jobs:
 3. **Runners** 목록에서 상태가 **Idle**(초록)인지 확인
 
 > 💡 **`run.cmd`는 언제 쓰나**: 2에서 **서비스로 실행**을 골랐다면 러너는 이미 Windows 서비스로 떠 있으므로 `run.cmd`를 따로 실행하지 않습니다 (`services.msc`에 `GitHub Actions Runner (…)` 같은 이름으로 보이고, PC를 다시 켜도 자동으로 시작). `run.cmd`는 서비스 없이 **그 창에서만** 러너를 띄워 시험할 때 씁니다. 창을 닫거나 로그아웃하면 러너도 멈춥니다. 둘을 함께 띄우지 않습니다.
+
+**Idle인데 일감은 언제 오나**: 러너를 등록하면 **Idle**(대기)이 될 뿐, 그것만으로는 아무 일도 일어나지 않습니다. GitHub가 러너에게 먼저 연락하는 것이 아니라, **러너가 GitHub에 계속 물어보다가**(바깥으로 나가는 HTTPS) 자기에게 맞는 잡이 생기면 가져갑니다. 잡이 이 러너에게 오려면 다음이 **모두** 맞아야 합니다.
+
+| 조건 | 예 (EduHub) | 안 맞으면 |
+|---|---|---|
+| 저장소의 `.github/workflows/` 폴더에 워크플로우 파일(`.yml`)이 있다 | `deploy-backend.yml`, `deploy-frontend.yml` (7-2, 7-3에서 만든다) | 아무 일도 없다 |
+| 그 워크플로우의 **이벤트**가 일어났다 | `main`에 병합(push), 또는 Actions 화면의 **Run workflow** (`workflow_dispatch`) | 아무 일도 없다. 수동 실행 버튼은 워크플로우가 **기본 브랜치(`main`)에 병합된 뒤에** 보인다 |
+| 잡의 `runs-on` 이름표를 러너가 **모두** 가지고 있다 | `runs-on: [self-hosted, windows, eduhub-staging]` ↔ 러너 이름표 `self-hosted`, `Windows`, `X64`(자동) + `eduhub-staging`(직접) | 잡이 `Waiting for a runner to pick up this job…`으로 멈춘다 |
+| (`environment`가 있으면) 승인을 받았다 | `environment: staging` → 승인자가 **Approve** | `Waiting for review`로 멈추고, 승인 전에는 러너에게 가지 않는다 |
+
+`runs-on: ubuntu-latest`인 잡(CI의 빌드·테스트)은 GitHub의 클라우드 러너가 가져가므로 이 PC의 러너는 계속 Idle입니다. 일감을 받는 동안 Runners 목록의 상태가 **Active**로 바뀝니다.
+
+**러너 시험용 워크플로우** (배포 워크플로우를 만들기 전에 러너가 일감을 받는지만 확인)
+
+```yaml
+# .github/workflows/runner-check.yml — 스테이징 PC의 러너가 일감을 받는지 확인 (아무것도 바꾸지 않는다)
+name: Runner check
+
+on:
+  workflow_dispatch:   # Actions 화면의 "Run workflow" 버튼으로만 실행
+
+permissions:
+  contents: read
+
+jobs:
+  hello:
+    # 이 세 이름표를 모두 가진 러너만 이 잡을 받는다 (self-hosted·windows는 자동으로 붙는 이름표)
+    runs-on: [self-hosted, windows, eduhub-staging]
+    timeout-minutes: 5
+    steps:
+      - name: 어느 PC, 어느 계정에서 도는지
+        shell: powershell
+        run: |
+          "PC: $env:COMPUTERNAME"
+          "계정: $(whoami)"
+          "작업 폴더: $(Get-Location)"
+          "PowerShell: $($PSVersionTable.PSVersion)"
+      - name: 배포에 필요한 것이 있는지
+        shell: cmd
+        run: |
+          java -version
+          schtasks /query /tn EduHubBackend
+```
+
+1. 이 파일을 PR로 `main`에 병합합니다 (수동 실행 버튼은 기본 브랜치의 워크플로우에만 생긴다)
+2. **Actions** → 왼쪽 **Runner check** → **Run workflow**
+3. 몇 초 안에 Runners 목록에서 러너가 **Active**가 되고, 잡 로그에 스테이징 PC의 이름과 러너 서비스 계정(`eduhub-runner` 등)이 찍히면 성공
+4. `java -version`이나 `EduHubBackend` 확인에서 실패하면, ③의 준비가 아직인 것입니다 (③을 끝낸 뒤 다시 실행)
+
+> ✅ 이 시험용 워크플로우는 actionlint 1.7로 검사했습니다(러너 이름표 `eduhub-staging`은 `.github/actionlint.yaml`에 등록). ⚠️ 실제 Windows 러너에서 실행하지는 못했습니다.
 4. 이 PC에서 저장소의 `.ps1`이 실행되도록 실행 정책 확인: `Get-ExecutionPolicy -List` (Windows PC의 기본값은 스크립트를 막는 경우가 많다. 팀이 판단해 `RemoteSigned` 등으로)
 
 > ⚠️ **self-hosted runner의 보안**: 러너는 그 PC에서 **워크플로우의 명령을 그대로 실행**합니다. GitHub 문서는 **공개 저장소에는 self-hosted runner를 쓰지 말라**고 안내합니다(누구나 PR로 코드를 실행시킬 수 있다). EduHub는 비공개 저장소이고, 배포 워크플로우는 `main`에 대한 push와 수동 실행에서만 돌며, 배포 잡은 `staging` 승인을 거칩니다. 러너 PC에는 운영 비밀을 두지 않습니다.
