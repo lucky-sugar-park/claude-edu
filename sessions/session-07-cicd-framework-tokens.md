@@ -1133,6 +1133,8 @@ jobs:
 |---|---|---|
 | `… cannot be loaded because running scripts is disabled on this system` (한국어 Windows: `이 시스템에서 스크립트를 실행할 수 없으므로 … 파일을 로드할 수 없습니다`) | **실행 정책** (위의 4를 아직 안 함) | 위 4: `Set-ExecutionPolicy RemoteSigned -Scope LocalMachine` 후 다시 실행. 러너 서비스 재시작은 필요 없다 |
 | `The string is missing the terminator` / `문자열에 종결자가 없습니다`, 또는 깨진 글자(`怨꾩젙` 같은) | `run:` 안의 **한글**을 Windows PowerShell 5.1이 다른 인코딩으로 읽음 | `run:` 안의 문자열을 영어로 (위 파일처럼). 주석(`#`)과 `name:`의 한글은 괜찮다 |
+| `'#'은(는) 내부 또는 외부 명령 … 아닙니다` / `'#' is not recognized as an internal or external command` | `shell: cmd` 단계에서 `#`로 주석을 닮. **cmd에서 `#`는 주석이 아니라 명령**으로 실행된다 | cmd 단계의 주석은 `REM` 또는 `::`. 줄을 빼려면 지운다 |
+| `'java'은(는) 내부 또는 외부 명령 … 아닙니다` | JDK가 없거나 러너 서비스 계정의 PATH에 없음 | 7-1 ③의 1 (시스템 PATH에 설치, 러너 서비스 재시작) |
 | `whoami`·`Get-Location` 등에서 오류 | 드묾. 메시지를 그대로 Claude에게 붙여 원인을 묻는다 | |
 
 - 잡이 시작조차 하지 않고 `Waiting for a runner…`이면 이름표(`eduhub-staging`) 문제입니다 (위의 "Idle인데 일감은 언제 오나" 표)
