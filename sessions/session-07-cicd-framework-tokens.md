@@ -18,7 +18,7 @@
 > - GitHub 저장소의 **Settings에 접근할 수 있는 권한**(팀에서 한 명 이상, 보통 저장소 관리자)
 > - 로컬에서 `cd backend && ./gradlew test`, `cd frontend && npm test`가 통과하는 상태
 > - (Testcontainers를 쓰는 팀) 로컬에 Docker Desktop. 스테이징 배포에는 Docker를 쓰지 않습니다
-> 🖥️ **슬라이드 덱(43장, 발표자 노트 포함)**: https://claude.ai/artifact/LvvMiWcYjq4uLrkB72hBEM — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
+> 🖥️ **슬라이드 덱(44장, 발표자 노트 포함)**: https://claude.ai/artifact/LvvMiWcYjq4uLrkB72hBEM — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
 
 ---
 
@@ -1017,6 +1017,67 @@ jobs:
 | 비밀 값 | Environment 시크릿 → 컨테이너 환경 변수 | Environment 시크릿 → 스테이징 PC의 설정 파일 |
 
 > 💡 **왜 실습에서 Docker를 쓰지 않나**: 회사 Windows PC에서 Docker Desktop은 WSL2·가상화 설정이 필요하고, 일정 규모 이상의 회사는 유료 구독이며, 보안 정책상 설치할 수 없는 경우도 많습니다(6회차에서 nginx를 실습에서 뺀 것과 같은 이유). **한 번 빌드·승인·같은 결과물 배포·한 단계 롤백**이라는 핵심은 jar로도 똑같이 익힐 수 있고, 운영에서는 결과물과 실행 방식만 바뀝니다.
+
+### 한 장으로 보기: GitHub · 스테이징 PC의 러너 · 작업 스케줄러 · 워크플로우(yml)
+
+```mermaid
+flowchart TB
+    DEV["👤 개발자: PR 만들기 · 병합"]
+
+    subgraph GH["☁️ GitHub (인터넷)"]
+        direction LR
+        subgraph CIZ["CI"]
+            direction TB
+            CI["ci.yml<br/>on: pull_request"]
+            H1["GitHub 러너 ubuntu-latest<br/>테스트 · 빌드"]
+        end
+        subgraph CDZ["CD"]
+            direction TB
+            CD["deploy-backend.yml · deploy-frontend.yml<br/>on: push(main) · 수동 실행"]
+            H2["GitHub 러너 ubuntu-latest<br/>build 잡: 한 번 빌드"]
+            ART[("결과물 Artifacts<br/>eduhub-SHA.jar · frontend")]
+            ENV{{"deploy 잡 대기<br/>Environment staging: 👤 승인 · 비밀 값"}}
+        end
+    end
+
+    subgraph PC["🏢 스테이징 PC (사내 Windows)"]
+        direction LR
+        RUNNER["self-hosted 러너<br/>이름표 eduhub-staging<br/>Windows 서비스 또는 run.cmd"]
+        PS["deploy-backend.ps1<br/>deploy-frontend.ps1"]
+        TASK["작업 스케줄러<br/>EduHubBackend<br/>트리거: PC 켜질 때"]
+        BE["java -jar current.jar<br/>:8080 API + 화면"]
+        WEB[("run\web\<br/>shell · mfe")]
+    end
+
+    DEV -- "① PR" --> CI
+    CI --> H1
+    H1 -. "✓ 필수 체크 → 병합 가능" .-> DEV
+    DEV -- "② main에 병합" --> CD
+    CD -- "③" --> H2
+    H2 --> ART
+    H2 --> ENV
+    RUNNER -- "④ 바깥으로 HTTPS<br/>'내 이름표 잡 있나?'" --> ENV
+    ENV -- "⑤ 승인되면 잡 + 결과물" --> RUNNER
+    RUNNER -- "⑥ 실행" --> PS
+    PS -- "Stop → jar 교체 → Start" --> TASK
+    TASK -- "실행 · 죽으면 다시 시작" --> BE
+    PS -- "폴더 교체" --> WEB
+    BE -- "서비스" --> WEB
+    PS -. "⑦ 스모크 테스트" .-> BE
+```
+
+| 번호 | 무엇이 | 어디서 |
+|---|---|---|
+| ① CI | PR을 열면 `ci.yml`이 돌아 테스트·빌드 (Step 3~5). 필수 체크가 통과해야 병합 가능 | GitHub 러너 (`ubuntu-latest`) |
+| ② | `main`에 병합 → 배포 워크플로우 시작 (바뀐 경로에 따라 백엔드·프론트, 또는 수동 실행) | GitHub |
+| ③ CD 빌드 | jar·화면 파일을 **한 번** 빌드해 결과물(Artifacts)로 보관. deploy 잡은 `staging` 승인을 기다린다 (승인 전에는 비밀 값도 전달되지 않음) | GitHub 러너 + Environment |
+| ④ 묻기 | 스테이징 PC의 러너가 GitHub에 **계속 물어본다**: "내 이름표(`eduhub-staging`) 잡 있나?" (바깥으로 나가는 HTTPS, 들어오는 포트 불필요) | 스테이징 PC → GitHub |
+| ⑤ 받기 | 승인되면 deploy 잡과 결과물을 러너가 가져간다 | GitHub → 스테이징 PC |
+| ⑥ 배포 | 러너가 배포 스크립트 실행: 백엔드는 작업 `EduHubBackend`를 멈추고 jar 교체 후 다시 시작, 프론트는 `run\web` 폴더 교체 | 스테이징 PC |
+| ⑦ 확인 | 스모크 테스트(`/api/health` 등). 실패하면 이전 버전으로 자동 복구 | 스테이징 PC |
+
+- **러너**와 **백엔드**는 서로 다른 프로그램입니다. 러너는 잡이 끝나면 자기가 띄운 프로세스를 정리하므로, 백엔드는 작업 스케줄러가 띄웁니다. 작업의 트리거는 "PC가 켜질 때"뿐이고, 배포 때는 러너(배포 스크립트)가 작업을 멈췄다 켭니다
+- CI의 잡(`ubuntu-latest`)은 스테이징 PC에 오지 않습니다. 스테이징 PC의 러너가 받는 것은 `runs-on`에 `eduhub-staging`이 있는 **deploy 잡뿐**입니다
 
 ### 7-1. GitHub 환경과 스테이징 PC 준비 (사람이 직접)
 
