@@ -1044,6 +1044,17 @@ jobs:
    - **labels**에 `eduhub-staging` 추가 (워크플로우가 이 이름표로 이 PC를 고른다. 7-0의 질문 참고)
    - **서비스로 실행**: 예. 실행 계정은 `C:\eduhub-staging` 아래에만 쓰기 권한이 있는 **전용 계정**(예: `eduhub-runner`)을 권장 (관리자 계정 ✕)
 3. **Runners** 목록에서 상태가 **Idle**(초록)인지 확인
+4. **PowerShell 실행 정책 설정** (러너로 PowerShell을 돌리기 전에 꼭). 워크플로우의 `shell: powershell` 단계는 러너가 내용을 **임시 `.ps1` 파일로 저장해 실행**하므로(`powershell -command ". '{0}'"`), 이 PC의 실행 정책이 스크립트를 막으면 **첫 PowerShell 단계부터 실패**합니다. Windows 10·11의 기본값(`Restricted`)이 바로 그 상태입니다
+
+```powershell
+Get-ExecutionPolicy -List                                              # 지금 상태 (Undefined만 있으면 Restricted로 동작)
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope LocalMachine   # 관리자 PowerShell에서. 이 PC의 모든 계정(러너 서비스 계정 포함)에 적용
+Get-ExecutionPolicy -List                                              # LocalMachine이 RemoteSigned인지 확인
+```
+
+   - `-Scope CurrentUser`는 **명령을 실행한 내 계정**에만 적용됩니다. 러너는 서비스 계정(예: `eduhub-runner`)으로 돌기 때문에 `LocalMachine`으로 설정합니다
+   - `MachinePolicy`·`UserPolicy` 줄에 값이 있으면 회사 그룹 정책이 정한 것이라 바꿀 수 없습니다. 끄지 말고 IT에 문의합니다 (보안 프로그램과 같은 원칙)
+   - `RemoteSigned`: 내 PC에서 만든 스크립트는 실행, 인터넷에서 받은 스크립트는 서명이 있어야 실행. 러너가 저장소에서 가져온 파일은 "내려받은 파일" 표시가 붙지 않아 실행됩니다
 
 > 💡 **`run.cmd`는 언제 쓰나**: 2에서 **서비스로 실행**을 골랐다면 러너는 이미 Windows 서비스로 떠 있으므로 `run.cmd`를 따로 실행하지 않습니다 (`services.msc`에 `GitHub Actions Runner (…)` 같은 이름으로 보이고, PC를 다시 켜도 자동으로 시작). `run.cmd`는 서비스 없이 **그 창에서만** 러너를 띄워 시험할 때 씁니다. 창을 닫거나 로그아웃하면 러너도 멈춥니다. 둘을 함께 띄우지 않습니다.
 
@@ -1116,13 +1127,20 @@ jobs:
 | `1. Runner …` | ✅ 스테이징 PC 이름과 러너 서비스 계정이 찍힌다 → **러너는 정상** | ✅ |
 | `2. Prerequisites …` | ❌ `java: NOT FOUND` 또는 `task: EduHubBackend NOT FOUND` → **정상입니다.** ③을 아직 하지 않았다 | ✅ java 경로·버전, `EduHubBackend (Ready)` |
 
+**`1. Runner …` 단계가 `Process completed with exit code 1`로 실패하면**: GitHub의 요약 화면에는 이 한 줄만 보입니다. 원인은 그 단계를 펼쳐 **빨간 줄 바로 위**의 메시지에 있습니다 (요약의 링크 `#step:2:16`은 "2번째 단계의 16번째 줄"이라는 뜻이고, 1번째 단계는 `Set up job`이라 2번째가 `1. Runner …`입니다).
+
+| 로그에 보이는 메시지 | 원인 | 해결 |
+|---|---|---|
+| `… cannot be loaded because running scripts is disabled on this system` (한국어 Windows: `이 시스템에서 스크립트를 실행할 수 없으므로 … 파일을 로드할 수 없습니다`) | **실행 정책** (위의 4를 아직 안 함) | 위 4: `Set-ExecutionPolicy RemoteSigned -Scope LocalMachine` 후 다시 실행. 러너 서비스 재시작은 필요 없다 |
+| `The string is missing the terminator` / `문자열에 종결자가 없습니다`, 또는 깨진 글자(`怨꾩젙` 같은) | `run:` 안의 **한글**을 Windows PowerShell 5.1이 다른 인코딩으로 읽음 | `run:` 안의 문자열을 영어로 (위 파일처럼). 주석(`#`)과 `name:`의 한글은 괜찮다 |
+| `whoami`·`Get-Location` 등에서 오류 | 드묾. 메시지를 그대로 Claude에게 붙여 원인을 묻는다 | |
+
 - 잡이 시작조차 하지 않고 `Waiting for a runner…`이면 이름표(`eduhub-staging`) 문제입니다 (위의 "Idle인데 일감은 언제 오나" 표)
 - `1.`의 `Account`를 적어 둡니다. ③에서 작업을 등록할 때 **이 계정**을 씁니다 (`nt authority\network service`로 나오면 아래 ③의 ⚠️)
 
 > ✅ 이 시험용 워크플로우는 actionlint 1.7로 검사했습니다(러너 이름표 `eduhub-staging`은 `.github/actionlint.yaml`에 등록). ⚠️ 실제 Windows 러너에서 실행하지는 못했습니다.
-4. 이 PC에서 저장소의 `.ps1`이 실행되도록 실행 정책 확인: `Get-ExecutionPolicy -List` (Windows PC의 기본값은 스크립트를 막는 경우가 많다. 팀이 판단해 `RemoteSigned` 등으로)
 
-> ⚠️ **self-hosted runner의 보안**: 러너는 그 PC에서 **워크플로우의 명령을 그대로 실행**합니다. GitHub 문서는 **공개 저장소에는 self-hosted runner를 쓰지 말라**고 안내합니다(누구나 PR로 코드를 실행시킬 수 있다). EduHub는 비공개 저장소이고, 배포 워크플로우는 `main`에 대한 push와 수동 실행에서만 돌며, 배포 잡은 `staging` 승인을 거칩니다. 러너 PC에는 운영 비밀을 두지 않습니다.
+> ⚠️ **self-hosted runner의 보안**: 러너는 그 PC에서 **워크플로우의 명령을 그대로 실행**합니다. GitHub 문서는 **공개 저장소에는 self-hosted runner를 쓰지 말라**고 안내합니다(누구나 PR로 코드를 실행시킬 수 있다). EduHub는 **비공개(Private) 저장소**여야 합니다: 저장소 첫 화면의 이름 옆에 `Public`이 보이면 Settings → General 맨 아래 **Danger Zone** → **Change repository visibility**로 Private으로 바꾸거나, 바꿀 수 없으면 러너를 등록하지 않습니다(Runners 목록에서 제거). 배포 워크플로우는 `main`에 대한 push와 수동 실행에서만 돌며, 배포 잡은 `staging` 승인을 거칩니다. 러너 PC에는 운영 비밀을 두지 않습니다.
 
 **③ 백엔드를 실행할 작업 등록 (한 번만)**
 
