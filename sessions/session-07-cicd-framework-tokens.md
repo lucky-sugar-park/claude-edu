@@ -1208,6 +1208,7 @@ jobs:
 **③ 백엔드를 실행할 작업 등록 (한 번만)**
 
 1. 스테이징 PC에 **JDK 21** 설치 후 `java -version`으로 확인. 스테이징 DB 준비 (스테이징 PC의 PostgreSQL 또는 강사가 제공하는 교육용 DB)
+   - **JDK 25를 이미 쓰고 있다면 그대로 써도 됩니다.** 배포되는 jar는 CI·빌드 잡에서 Java 21로 컴파일되므로(`toolchain 21`, `setup-java 21`) 21 이상이면 실행됩니다. 이 교재 환경에서 Java 21로 빌드한 EduHub jar(Spring Boot 3.5.16)를 **JDK 25.0.5로 staging 프로필로 실행**해 기동·`/api/health`·과정 목록 API가 정상이고 경고가 없는 것을 확인했습니다. 프로젝트 전체를 25로 올리려면 빌드의 `toolchain`, CI·배포 워크플로우의 `java-version`, 스테이징 PC의 JDK를 **함께** 바꿉니다
    - JDK는 **모든 사용자**용으로 설치해 `java`가 **시스템** PATH에 들어가게 합니다 (내 계정 PATH에만 있으면 러너 서비스 계정은 찾지 못한다)
    - 설치한 뒤 **러너 서비스를 다시 시작**합니다. 서비스는 시작할 때의 PATH를 계속 쓰기 때문입니다: 관리자 PowerShell에서 `Get-Service actions.runner.* | Restart-Service`
 2. 6회차에서 손으로 띄워 둔 백엔드가 있으면 끕니다 (8080을 함께 쓸 수 없다)
