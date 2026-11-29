@@ -1204,6 +1204,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\register-backend-task.ps1 -Ro
 > | **백엔드** (`java -jar current.jar`) | 8080에서 EduHub API·화면을 서비스 | ③ **작업 스케줄러** 작업 `EduHubBackend` |
 >
 > 러너를 서비스로 등록했다고 백엔드가 뜨는 것은 아닙니다. 배포 잡은 jar를 바꾼 뒤 `EduHubBackend` 작업을 **다시 시작시키기만** 합니다.
+>
+> **`EduHubBackend` 작업은 언제 켜지나**: 작업 스케줄러에 등록한 **트리거는 "PC가 켜질 때"(`AtStartup`) 하나**입니다. 러너는 트리거가 아니라, 배포할 때 사람 대신 **"끝내기·실행" 버튼을 누르는 쪽**입니다.
+>
+> | 언제 | 누가 | 무엇을 |
+> |---|---|---|
+> | PC를 켤 때 | 작업 스케줄러 (트리거 `AtStartup`) | `EduHubBackend` 시작 → `java -jar current.jar` |
+> | 백엔드가 죽었을 때 | 작업 스케줄러 (다시 시작 설정, 1분 간격 3번) | 다시 시작 |
+> | 배포할 때 | 러너가 실행한 `deploy-backend.ps1` | `Stop-ScheduledTask` → `current.jar` 교체 → `Start-ScheduledTask` |
+>
+> 그래서 작업을 등록할 때 `-User`에 **러너가 도는 계정**을 씁니다. 배포 스크립트가 그 계정으로 이 작업을 멈추고 켜야 하기 때문입니다 (러너를 `run.cmd`로 띄웠다면 러너 계정은 지금 로그인한 내 계정입니다. Runner check 1단계의 `Account`로 확인).
 
 > 💡 **왜 작업 스케줄러인가**: 러너가 실행한 프로세스는 **잡이 끝나면 함께 정리**됩니다. 그래서 배포 잡이 `java -jar`를 직접 띄우면 배포가 끝나는 순간 백엔드도 꺼집니다. Windows 기본 기능인 작업 스케줄러가 백엔드를 실행하면 잡과 상관없이 계속 돌고, PC를 재시작해도 다시 켜집니다. 별도 프로그램(서비스 래퍼 등)을 설치하지 않아도 됩니다.
 
