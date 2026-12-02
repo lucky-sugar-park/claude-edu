@@ -18,7 +18,7 @@
 > - 과정 데이터 1만 건 시드: 수업 중 Claude Code로 `scripts/seed-10k.sql`을 만들어 넣습니다 ([Step 1-3](#1-3-1만-건-시드-sql은-claude-code에게-만들게-하고-실행은-내가)). 로컬 PostgreSQL(`docker compose up -d postgres`)이 떠 있어야 합니다
 > - [k6](https://k6.io/) 설치 (`k6 version`으로 확인, 방법은 [Step 2-3](#2-3-k6-설치)). 회사 PC에서 설치가 막히면 강사 PC의 결과를 함께 봅니다
 > - 저장소 Settings → Secrets에 `ANTHROPIC_API_KEY` 등록 권한 (팀장 1명)
-> 🖥️ **슬라이드 덱(37장, 발표자 노트 포함)**: https://claude.ai/artifact/GtdvAoFTYMtxTvStG13Zme — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
+> 🖥️ **슬라이드 덱(38장, 발표자 노트 포함)**: https://claude.ai/artifact/GtdvAoFTYMtxTvStG13Zme — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
 
 ---
 
@@ -108,6 +108,172 @@ flowchart LR
 | 릴리스 노트 초안 | 태그 생성 | `claude -p` | 읽기 전용 |
 
 > ⚠️ 액션의 입력값과 버전은 바뀔 수 있으므로 설정 전에 공식 문서로 확인합니다. 터미널에서 `/install-github-app`을 실행하면 설정을 안내받을 수 있습니다.
+
+### Claude Code GitHub Actions 자세히 보기
+
+**무엇인가**: GitHub의 워크플로우 안에서 **Claude Code를 실행해 주는 GitHub Action**입니다 (`anthropics/claude-code-action@v1`, Agent SDK 기반). 개발자 PC가 아니라 **GitHub의 러너**(`ubuntu-latest` 등)에서 Claude Code가 돌고, Claude API 호출은 우리가 넣은 키(또는 구독 토큰)로 나갑니다. 두 가지 방식으로 씁니다.
+
+| 방식 | 언제 실행되나 | 하는 일 | 예 |
+|---|---|---|---|
+| **대화형** (`prompt` 없음) | 이슈·PR 코멘트에 **`@claude`**를 쓰면 | 그 코멘트의 요청을 읽고 답하거나, 코드를 고쳐 **브랜치에 커밋·푸시**하고 PR을 만들 수 있는 링크를 남긴다 | PR 코멘트 "`@claude` 이 변경에 N+1이 있는지 봐줘", 이슈 "`@claude` 이 버그 고쳐줘" |
+| **자동화** (`prompt` 있음) | 정해 둔 GitHub 이벤트마다 (PR 열림, 일정 등) | `prompt`에 쓴 일을 그대로 수행 (결과는 실행 로그에, 프롬프트로 지시하면 PR 코멘트로) | PR 자동 리뷰(Step 4), 매일 아침 커밋·이슈 요약 |
+
+```mermaid
+flowchart LR
+    subgraph EV["GitHub 이벤트"]
+        C["코멘트에 @claude<br/>(대화형)"]
+        P["PR 열림·갱신, 일정<br/>(자동화: prompt)"]
+    end
+    C & P --> WF[".github/workflows/*.yml<br/>anthropics/claude-code-action@v1"]
+    WF --> R["GitHub 러너<br/>저장소 체크아웃 + Claude Code 실행"]
+    R <--> API["Claude API<br/>(ANTHROPIC_API_KEY 또는 구독 토큰)"]
+    R --> OUT["결과: PR·이슈 코멘트,<br/>인라인 리뷰, 브랜치 커밋"]
+    APP["Claude GitHub App<br/>(코멘트·커밋 권한)"] -.-> OUT
+```
+
+> 💡 **`claude -p`(1-1)와의 차이**: `claude -p`는 우리가 워크플로우에 Claude Code를 직접 설치하고 결과(텍스트·JSON)를 받아 **우리가 처리**합니다. `claude-code-action`은 **GitHub와의 연결(코멘트 읽기·쓰기, 인라인 리뷰, 커밋, 진행 상황 표시)까지** 해 줍니다. GitHub 안에서 사람과 주고받는 일은 액션, 결과를 받아 다른 곳에 쓰는 일은 `claude -p`가 편합니다.
+
+**① 설치: 빠른 방법 (`/install-github-app`)**
+
+조건: 저장소 **관리자(Admin)** 권한, GitHub CLI 로그인(`gh auth login`), github.com 저장소 (GitLab·Bitbucket은 안 됨)
+
+1. 저장소 폴더에서 `claude` 실행 → 입력창에 **`/install-github-app`**
+2. 안내대로 **Claude GitHub App**(https://github.com/apps/claude)을 저장소에 설치하고 Claude Code로 돌아온다
+3. **Set up GitHub Actions workflows**에서 만들 워크플로우를 고른다 (`@claude` 대화형, 자동 리뷰 — 필요 없는 것은 선택 해제)
+4. 인증 방법을 고른다: **API 키**(저장소 Secret `ANTHROPIC_API_KEY`로 저장) 또는 **구독 토큰**(`CLAUDE_CODE_OAUTH_TOKEN`)
+5. **Yes, make these changes** → Claude가 워크플로우 파일을 추가하는 **PR을 만든다** → 내용을 검토하고 병합
+
+**② 설치: 직접 하는 방법** (관리자가 따로 하거나, 회사 정책상 위 명령을 쓸 수 없을 때)
+
+1. **Claude GitHub App 설치**: https://github.com/apps/claude → Install → 저장소 선택. 앱이 코멘트를 쓰고 커밋하는 데 쓰는 권한은 Contents·Issues·Pull requests(읽기·쓰기)입니다 (설치 화면에는 더 많은 권한이 보이며 일부만 고를 수는 없음)
+2. **Secret 등록**: 저장소 **Settings** → **Secrets and variables** → **Actions** → **New repository secret**
+
+   | 이름 | 값 | 언제 |
+   |---|---|---|
+   | `ANTHROPIC_API_KEY` | Claude Console(platform.claude.com)에서 만든 API 키 | 팀·조직 (권장) |
+   | `CLAUDE_CODE_OAUTH_TOKEN` | 내 PC에서 `claude setup-token`으로 만든 토큰 | 개인 구독(Pro·Max 등)으로 쓸 때. **만든 사람의 계정에 묶인다** |
+
+3. **워크플로우 파일 추가**: 아래 ③의 예를 `.github/workflows/claude.yml`로 커밋 → PR → 병합 (워크플로우는 기본 브랜치에 있어야 동작)
+4. 확인: 아무 이슈에 `@claude 안녕, 이 저장소의 구조를 세 줄로 설명해줘` → 몇 분 안에 Claude 코멘트
+
+> 💡 **회사 전체에 적용**: 앱을 **조직(Organization)** 단위로 설치하고, 키는 **조직 Secret**으로 한 번만 등록합니다. 이때는 개인에 묶이는 구독 토큰이 아니라 **API 키**를 씁니다. Amazon Bedrock·Google Cloud·Microsoft Foundry를 쓰는 회사는 `use_bedrock`·`use_vertex`·`use_foundry` 입력과 OIDC 인증으로 연결합니다 (공식 문서 "GitHub Actions with cloud providers").
+
+**③ 사용법 1: `@claude` 대화형** (공식 예를 줄인 것)
+
+```yaml
+# .github/workflows/claude.yml
+name: Claude Code
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+jobs:
+  claude:
+    if: contains(github.event.comment.body, '@claude')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write          # 코드 수정·커밋
+      pull-requests: write     # PR 코멘트
+      issues: write            # 이슈 코멘트
+      id-token: write          # Claude GitHub App으로 인증 (필수)
+      actions: read            # PR의 CI 결과 읽기
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: |
+            --max-turns 15
+```
+
+| 코멘트 예 | Claude가 하는 일 |
+|---|---|
+| PR에 "`@claude` 이 PR의 트랜잭션 처리 괜찮아?" | 변경을 읽고 코멘트로 답한다 |
+| PR 리뷰 코멘트(코드 줄)에 "`@claude` 여기 null 처리 추가해줘" | 그 PR 브랜치에 커밋을 푸시한다 |
+| 이슈에 "`@claude` 과정 목록에 카테고리 필터 추가해줘" | 새 브랜치에 구현·커밋하고 **PR 만들기 링크**를 남긴다 (PR은 사람이 만든다) |
+
+- `@claude`는 **단어 그대로** 써야 합니다 (`@claude-bot`, `/claude`는 안 됨). 바꾸려면 `trigger_phrase`
+- **저장소에 쓰기 권한이 있는 사람만** 실행시킬 수 있습니다 (외부인의 코멘트는 무시)
+- 저장소 루트의 **`CLAUDE.md`를 읽고 따릅니다.** 4~7회차에 만든 규칙(계층 규칙, 사내 공통 모듈 등)이 그대로 적용됩니다
+
+**④ 사용법 2: 자동화 (`prompt`)**
+
+PR마다 자동 리뷰는 [5장 Step 4](#step-4-pr-자동-보안-리뷰-붙이기)에서 직접 붙입니다. 그 밖의 예:
+
+```yaml
+# .github/workflows/daily-report.yml — 매일 아침 어제 커밋·열린 이슈 요약 (공식 예를 바탕으로)
+name: Daily Report
+on:
+  schedule:
+    - cron: "0 0 * * 1-5"      # UTC 0시 = 한국 9시, 평일
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+    steps:
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: "어제 main에 들어간 커밋과 열린 이슈를 요약해줘. 위험해 보이는 변경을 먼저."
+          claude_args: |
+            --max-turns 10
+            --allowedTools "mcp__github__list_commits,mcp__github__list_issues"
+```
+
+- 일정(`schedule`)은 **기본 브랜치**의 워크플로우만 돕니다. 공개 저장소는 60일 동안 활동이 없으면 GitHub가 일정을 멈춥니다
+- 자동화 결과는 기본으로 **실행 로그**에 남습니다. PR·이슈에 남기려면 프롬프트로 지시하고 그 도구를 `--allowedTools`로 허용합니다 (Step 4)
+
+**⑤ 주요 입력값** (`with:`)
+
+| 입력 | 뜻 |
+|---|---|
+| `anthropic_api_key` / `claude_code_oauth_token` | 인증 (둘 중 하나. Secret으로만) |
+| `prompt` | 있으면 자동화, 없으면 `@claude` 대화형. `/skill-name`처럼 저장소의 스킬도 부를 수 있다 |
+| `claude_args` | Claude Code CLI 옵션 그대로: `--max-turns 10`, `--model …`, `--allowedTools "…"`, `--append-system-prompt "…"` |
+| `trigger_phrase` | 기본 `@claude` |
+| `settings` | Claude Code 설정(JSON 문자열 또는 파일 경로) |
+| `track_progress` | `true`면 PR에 진행 상황 체크리스트 코멘트 |
+| `use_bedrock` · `use_vertex` · `use_foundry` | 클라우드 제공자 경유 |
+| `allowed_bots`, `allow_fork_prs`, `show_full_output` 등 | 보안 관련. 기본값(봇 거부, 포크 PR 거부, 전체 로그 숨김)을 바꿀 때만 |
+
+> ⚠️ **인터넷의 예전 예제**(`@beta`, `direct_prompt`, `mode`, `model`, `max_turns`, `allowed_tools`, `custom_instructions`)는 v1에서 바뀌었습니다: `@beta` → `@v1`, `direct_prompt` → `prompt`, `mode`는 삭제(자동 판단), `model`·`max_turns`·`allowed_tools`는 `claude_args`의 `--model`·`--max-turns`·`--allowedTools`, `custom_instructions`는 `--append-system-prompt`.
+
+**⑥ 권한 정리** (`permissions:`)
+
+| 용도 | contents | pull-requests | issues | id-token | actions |
+|---|---|---|---|---|---|
+| `@claude` 대화형 (수정·커밋까지) | write | write | write | **write** | read |
+| PR 리뷰 (코멘트만) | read | write | — | **write** | — |
+| 정기 리포트 (로그만) | read | — | read | **write** | — |
+
+`id-token: write`는 액션이 **Claude GitHub App으로 인증**할 때 필요합니다. 빠지면 코멘트를 쓰지 못합니다.
+
+**⑦ 보안·비용** (1-3의 통제와 함께)
+
+- 실행할 수 있는 사람: 쓰기 권한자만. 봇은 기본 거부(`allowed_bots`로 명시해야 허용), **포크 PR은 기본 거부**
+- `.claude/`, `CLAUDE.md`, `.mcp.json`은 PR에서 바뀌어도 **기본 브랜치의 것**을 씁니다 (PR로 규칙을 몰래 바꿔 실행하는 것을 막음)
+- PR 본문·코멘트의 숨은 지시(프롬프트 인젝션)는 일부 걸러 주지만 완전하지 않습니다 → 자동화는 **읽기 + 코멘트만**, 커밋 권한은 대화형에만
+- Claude는 **PR을 직접 만들거나 병합하지 않습니다.** 승인·병합은 사람 (7회차 브랜치 규칙)
+- 비용 = GitHub Actions 실행 시간 + API 토큰. `--max-turns`, `timeout-minutes`, 변경 파일만 보게 하는 프롬프트, 짧은 `CLAUDE.md`로 줄입니다
+
+**⑧ 자주 겪는 문제**
+
+| 증상 | 확인할 것 |
+|---|---|
+| `@claude`에 반응이 없다 | Claude GitHub App 설치, 워크플로우가 기본 브랜치에 병합됐는지, Secret 이름, `@claude`를 단어로 썼는지, 코멘트 쓴 사람이 쓰기 권한자인지 |
+| 실행은 됐는데 코멘트가 안 달린다 | `permissions`에 `id-token: write`·`pull-requests: write`, 자동화라면 프롬프트에 "코멘트로 남겨"와 해당 도구 `--allowedTools` |
+| Claude가 푸시한 커밋에 CI가 안 돈다 | `github_token: ${{ secrets.GITHUB_TOKEN }}`을 넣으면 GitHub가 그 푸시로 다른 워크플로우를 시작하지 않는다 → 이 입력을 빼서 Claude GitHub App으로 인증 |
+| 인증 오류 | 내 PC에서 같은 키로 `claude`가 동작하는지, Secret 값 앞뒤 공백 |
+
+> ⚠️ 이 절은 Claude Code 공식 문서 "Claude Code GitHub Actions"와 `anthropics/claude-code-action` 저장소의 문서·예제(2026년 12월 확인)를 따랐습니다. 예제 YAML은 actionlint로 검사했지만, 이 교재 환경에서 실제 GitHub 저장소에 설치해 실행해 보지는 못했습니다.
 
 ---
 
@@ -1682,24 +1848,41 @@ on:
     types: [opened, synchronize]
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: write          # 리뷰 코멘트
+  id-token: write               # Claude GitHub App으로 인증 (없으면 코멘트를 못 쓴다)
+concurrency:                    # 같은 PR에 새 커밋이 오면 이전 리뷰는 취소
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   review:
     if: github.event.pull_request.head.repo.full_name == github.repository   # 외부 포크 PR 제외
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
       - uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: |
-            CLAUDE.md 규칙에 따라 이 PR의 변경 파일만 리뷰해줘.
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            CLAUDE.md 규칙에 따라 이 PR의 변경 파일만 리뷰해줘 (gh pr diff로 변경 확인).
             특히 NFR-03을 확인해줘: 본인 확인 없는 수정·취소, 입력 검증 누락, 비밀 정보, 내부 정보 노출.
             JPA는 N+1과 엔티티 직접 반환을 확인해줘.
-            문제는 해당 줄에 인라인 코멘트로, 문제가 없으면 한 줄 요약만.
+            문제는 해당 줄에 인라인 코멘트로, 전체 요약은 gh pr comment로 한 번만. 문제가 없으면 한 줄 요약만.
+          claude_args: |
+            --max-turns 15
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
 ```
 
-> ⚠️ 액션 입력값(`prompt`, `claude_args` 등)은 버전에 따라 다를 수 있으므로 공식 문서로 확인합니다. 비용을 줄이려면 리뷰 범위를 "변경 파일만"으로 한정하고 턴 수를 제한합니다.
+- 먼저 [1-2의 설치](#claude-code-github-actions-자세히-보기)(Claude GitHub App 설치, Secret 등록)가 되어 있어야 합니다
+- **자동화에서는 Claude가 쓸 수 있는 도구를 직접 허용해야** 코멘트가 달립니다: 인라인 코멘트 도구와 `gh pr comment`·`gh pr diff`·`gh pr view`만 허용하고, 코드 수정·푸시는 허용하지 않습니다 (공식 예제 `pr-review-comprehensive.yml`과 같은 구성)
+- 비용: 변경 파일만 보게 하고 `--max-turns`·`timeout-minutes`로 제한, 새 커밋이 오면 이전 리뷰는 `concurrency`로 취소
+
+> ⚠️ 액션 입력값은 버전에 따라 바뀔 수 있으므로 공식 문서로 확인합니다. 이 워크플로우는 actionlint로 검사했고, 실제 저장소에서 실행해 보지는 못했습니다.
 
 ```bash
 git add backend .github/workflows/claude-review.yml

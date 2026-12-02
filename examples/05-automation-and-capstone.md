@@ -33,21 +33,27 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      id-token: write        # Claude GitHub App으로 인증 (없으면 코멘트를 못 쓴다)
     steps:
       - uses: actions/checkout@v4
       - uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
             이 PR을 EduHub의 CLAUDE.md 규칙에 따라 리뷰해줘.
             특히 다음을 확인해줘.
             - JPA: N+1, EAGER 로딩, 엔티티 직접 반환, 트랜잭션 범위
             - API: OpenAPI 어노테이션 누락, API 변경 시 프론트 클라이언트 재생성 여부
             - 프론트: Module Federation shared 버전 변경, api-client 대신 Axios 직접 사용
             문제는 해당 줄에 인라인 코멘트로 남겨줘.
+          claude_args: |
+            --max-turns 15
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
 ```
 
-> 액션의 입력값과 버전은 바뀔 수 있으므로 교육 전에 공식 문서로 확인하세요.
+> 액션의 입력값과 버전은 바뀔 수 있으므로 교육 전에 공식 문서로 확인하세요. 자동화에서는 코멘트 도구를 `--allowedTools`로 허용해야 리뷰가 PR에 달립니다. 설치(Claude GitHub App, Secret)와 자세한 설명은 [8회차 1-2](../sessions/session-08-automation-sdk-governance.md#claude-code-github-actions-자세히-보기).
 
 **자동화 아이디어**
 

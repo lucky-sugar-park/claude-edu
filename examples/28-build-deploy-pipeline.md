@@ -269,6 +269,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  id-token: write        # Claude GitHub App으로 인증
 jobs:
   review:
     if: github.event.pull_request.head.repo.full_name == github.repository   # 외부 포크 PR 제외
@@ -279,9 +280,14 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: |
-            CLAUDE.md 규칙에 따라 이 PR을 리뷰해줘.
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            CLAUDE.md 규칙에 따라 이 PR을 리뷰해줘. 결과는 인라인 코멘트와 gh pr comment로.
             특히 .github/workflows/, Dockerfile, scripts/deploy.sh 변경이 있으면
             권한 확대, 시크릿 노출, 운영 배포 우회 가능성을 중점적으로 확인해줘.
+          claude_args: |
+            --max-turns 15
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
 ```
 
 또는 터미널에서 `/install-github-app`으로 설정을 안내받을 수 있습니다. ([GitHub 연결](./06-github-version-control.md))
