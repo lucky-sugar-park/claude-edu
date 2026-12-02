@@ -1088,7 +1088,75 @@ flowchart TB
 3. 배포 가능한 브랜치를 `main`으로 제한
 4. **Environment secrets**에 스테이징 값 등록 (강사가 제공하는 교육용 값. 운영 값은 절대 쓰지 않음). 이름은 Step 6의 `application-staging.yml` 변수와 같게
    - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`: 스테이징 DB
-   - `EDUHUB_JWT_SECRET`: 32바이트 이상의 임의 문자열
+   - `EDUHUB_JWT_SECRET`: JWT 서명 키. **Base64로 인코딩한 값**이고, 디코드한 결과가 **32바이트 이상**이어야 합니다 (아래 ⚠️)
+
+> ⚠️ **`EDUHUB_JWT_SECRET`은 Base64 값이어야 합니다.** EduHub 백엔드는 이 값을 Base64로 **디코드해서** 서명 키로 씁니다(`JwtKeyConfig`의 `Base64.getDecoder().decode(…)`). 그냥 문자열(`my-secret-key…`)을 넣으면 `올바른 Base64가 아닙니다` 또는 `32바이트 이상이어야 합니다` 오류로 **백엔드가 뜨지 않고**, 배포 잡의 헬스 체크가 실패해 이전 버전으로 되돌아갑니다.
+>
+> **교육용 스테이징에 바로 쓸 수 있는 예시 값** (무작위 48바이트를 Base64로 인코딩한 것, 64자):
+>
+> ```text
+> dU32Syc+3otEzWjkpql9IRbVaOaA3BTfsqwxQNlx6dRnEQLkjmjil7MKIH2GrQ90
+> ```
+>
+> - **Environment secrets** → **Add environment secret** → Name `EDUHUB_JWT_SECRET`, Value에 위 값을 **그대로** (따옴표·앞뒤 공백·줄바꿈 없이)
+> - 이 값은 교재에 공개되어 있으므로 **교육용 스테이징에서만** 씁니다. 이 키를 아는 사람은 누구나 그 서버의 로그인 토큰을 만들 수 있습니다. 회사 실제 환경·운영에서는 아래 스크립트로 **새로 만든 값**을 씁니다
+
+**JWT 서명 키 만들기 스크립트** (`scripts/new-jwt-secret.ps1`): 무작위 값을 만들거나, 원하는 문자열을 Base64로 인코딩합니다.
+
+```powershell
+# scripts/new-jwt-secret.ps1 — EDUHUB_JWT_SECRET 값(Base64, 디코드 결과 32바이트 이상)을 만든다
+# 사용:
+#   .\scripts\new-jwt-secret.ps1                         # 무작위 48바이트 (권장)
+#   .\scripts\new-jwt-secret.ps1 -Text "원하는 문자열"     # 원하는 문자열을 UTF-8로 인코딩 (32바이트 이상)
+#   .\scripts\new-jwt-secret.ps1 -Bytes 64                # 무작위 길이 바꾸기
+# 메시지는 영어로 쓴다 (Windows PowerShell 5.1이 BOM 없는 파일의 한글을 깨뜨릴 수 있다. 주석은 괜찮다)
+param(
+    [string]$Text,
+    [ValidateRange(32, 512)][int]$Bytes = 48
+)
+$ErrorActionPreference = 'Stop'
+
+if ($PSBoundParameters.ContainsKey('Text')) {
+    $raw = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    if ($raw.Length -lt 32) {
+        throw "The text is $($raw.Length) bytes. It must be at least 32 bytes (e.g. 32+ ASCII characters)."
+    }
+    Write-Warning 'A human-chosen text is easier to guess than random bytes. Use it only for practice.'
+} else {
+    $raw = New-Object byte[] $Bytes
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($raw)                     # 암호학적으로 안전한 난수 (Get-Random은 쓰지 않는다)
+    $rng.Dispose()
+}
+
+$secret = [Convert]::ToBase64String($raw)
+$decoded = [Convert]::FromBase64String($secret).Length   # 백엔드와 같은 방식으로 되돌려 확인
+Write-Host "Decoded length: $decoded bytes (must be >= 32)"
+$secret                                       # 이 한 줄을 복사해 GitHub Environment secret에 넣는다
+```
+
+```powershell
+.\scripts\new-jwt-secret.ps1
+# Decoded length: 48 bytes (must be >= 32)
+# 9xQ2…(64자)
+
+.\scripts\new-jwt-secret.ps1 -Text "eduhub-staging-jwt-signing-key-2026-practice"
+# WARNING: A human-chosen text is easier to guess than random bytes. Use it only for practice.
+# Decoded length: 44 bytes (must be >= 32)
+# ZWR1aHViLXN0YWdpbmctand0LXNpZ25pbmcta2V5LTIwMjYtcHJhY3RpY2U=
+
+.\scripts\new-jwt-secret.ps1 -Text "short"
+# 오류: The text is 5 bytes. It must be at least 32 bytes …
+
+# 결과를 바로 클립보드로
+.\scripts\new-jwt-secret.ps1 | Set-Clipboard
+```
+
+- 실행 정책 때문에 막히면 `powershell -ExecutionPolicy Bypass -File .\scripts\new-jwt-secret.ps1`
+- 한글 문자열은 글자마다 3바이트입니다 (`-Text "가나다…"` 11자 = 33바이트). 영문·숫자는 1바이트
+- macOS·Linux·Git Bash라면: `openssl rand -base64 48`, 원하는 문자열은 `printf '%s' "원하는 문자열" | base64`
+
+> ✅ 이 교재 환경에서 확인한 것: 위 예시 값은 `openssl rand -base64 48`로 만들었고 디코드하면 48바이트입니다. `-Text` 예의 결과(44바이트, `ZWR1…`)도 같은 방법으로 계산해 맞췄습니다. 또한 배포 스크립트가 쓰는 `config\application.properties`를 **BOM이 있는 파일**로 만들어 실제 백엔드(staging 프로필, 환경 변수 없이)를 띄우면 첫 줄 `DB_URL`을 읽지 못해 `url must start with "jdbc"`로 기동에 실패하고, **같은 내용을 BOM 없이** 쓰면 정상 기동하는 것을 확인했습니다. 그래서 7-2의 `deploy-backend.ps1`은 BOM 없이 쓰도록 고쳤습니다. ⚠️ `new-jwt-secret.ps1`은 Windows가 없어 PowerShell로 실행해 보지 못했습니다 (`RandomNumberGenerator`, `Convert.ToBase64String`은 Windows PowerShell 5.1·PowerShell 7 모두에 있는 .NET 기본 기능).
 5. **Environment variables**에 등록
    - `BACKEND_ROOT`: 스테이징 PC의 백엔드 폴더 (예: `C:\eduhub-staging\backend`)
    - `FRONTEND_WEB_ROOT`: 화면 폴더 (예: `C:\eduhub-staging\web`. 백엔드 배포가 이 값을 백엔드 설정에도 넣는다)
@@ -1473,7 +1541,10 @@ function Write-Config {
         $v = [Environment]::GetEnvironmentVariable($k)
         if ($v) { "$k=$($v -replace '\\', '\\')" }
     }
-    Set-Content -Path $cfg -Value $lines -Encoding UTF8
+    # BOM 없는 UTF-8로 쓴다. Windows PowerShell 5.1의 Set-Content -Encoding UTF8은 파일 앞에 BOM을 붙이고,
+    # 그러면 Spring Boot가 첫 줄의 키(DB_URL)를 읽지 못해 기동에 실패한다
+    $cfgPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($cfg)   # .NET은 상대 경로를 다르게 해석하므로 절대 경로로
+    [System.IO.File]::WriteAllLines($cfgPath, [string[]]$lines, (New-Object System.Text.UTF8Encoding $false))
 }
 
 # 실행 중인 백엔드를 멈추고 <Ver>의 jar로 바꿔 다시 켠다. 성공하면 $true
@@ -2025,7 +2096,7 @@ flowchart TB
    | `github-readonly` | Username with password | GitHub 계정 + **읽기 전용** fine-grained 토큰 (저장소 Contents: Read) |
    | `staging-db-url` | Secret text | `jdbc:postgresql://…/eduhub` |
    | `staging-db` | Username with password | 스테이징 DB 계정 |
-   | `staging-jwt-secret` | Secret text | JWT 서명 키 (32바이트 이상) |
+   | `staging-jwt-secret` | Secret text | JWT 서명 키 (Base64, 디코드 결과 32바이트 이상. 7-1 ①의 스크립트로 생성) |
    | `github-webhook-secret` | Secret text | 웹훅 공유 비밀 (아래 ③과 같은 값) |
 
 3. Jenkins 관리 → System → **GitHub** 항목의 고급 설정에서 **Shared secret**으로 `github-webhook-secret`을 지정합니다 (서명이 맞지 않는 웹훅은 무시)
@@ -2148,7 +2219,7 @@ pipeline {
 | 배포 잡이 승인 없이 실행됨 | 잡에 `environment: staging`이 빠졌거나 환경에 필수 승인자가 설정되지 않음 |
 | (백엔드) `Stop-ScheduledTask`·`Start-ScheduledTask`가 `액세스가 거부되었습니다` | 러너 계정이 작업을 다룰 권한이 없음 → 작업을 러너 계정으로 등록했는지(`-User`) 확인. 그래도 막히면 IT와 상의 (교재 환경에서 확인하지 못한 부분) |
 | (백엔드) `백엔드가 멈추지 않습니다` | 작업 스케줄러가 아닌 다른 프로세스가 8080을 씀 (6회차에 손으로 띄운 백엔드 등) → 그 프로세스를 끄고 다시 |
-| (백엔드) `… 응답하지 않아 … 로 되돌립니다` | 새 버전이 기동에 실패 → `BACKEND_ROOT\logs\eduhub.log`의 ERROR. 흔한 원인: staging 시크릿 이름(`DB_URL` 등)이 `application-staging.yml`과 다름, `EDUHUB_JWT_SECRET`이 32바이트 미만 |
+| (백엔드) `… 응답하지 않아 … 로 되돌립니다` | 새 버전이 기동에 실패 → `BACKEND_ROOT\logs\eduhub.log`의 ERROR. 흔한 원인: staging 시크릿 이름(`DB_URL` 등)이 `application-staging.yml`과 다름, `EDUHUB_JWT_SECRET`이 Base64가 아니거나 디코드 결과가 32바이트 미만(7-1 ①의 스크립트로 다시 생성), `config\application.properties` 맨 앞에 BOM이 있어 첫 줄(`DB_URL`)을 못 읽음(`url must start with "jdbc"`, 7-2의 `deploy-backend.ps1` 최신본으로) |
 | (백엔드) `staging 환경 변수 BACKEND_ROOT가 없습니다` | Environments → staging → Environment variables에 `BACKEND_ROOT` 추가 (7-1 ①의 5) |
 | deploy 잡이 `Waiting for a runner…`에서 멈춤 | 스테이징 PC의 러너가 꺼져 있거나 이름표가 다름 → Settings → Actions → Runners에서 상태와 `eduhub-staging` 이름표 확인 |
 | (프론트) deploy가 `staging 환경 변수 FRONTEND_WEB_ROOT가 없습니다` | Environments → staging → Environment variables에 `FRONTEND_WEB_ROOT`, `APP_URL` 추가 (7-1 ①의 5) |
