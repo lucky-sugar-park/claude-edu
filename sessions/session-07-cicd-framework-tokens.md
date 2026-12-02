@@ -18,7 +18,7 @@
 > - GitHub 저장소의 **Settings에 접근할 수 있는 권한**(팀에서 한 명 이상, 보통 저장소 관리자)
 > - 로컬에서 `cd backend && ./gradlew test`, `cd frontend && npm test`가 통과하는 상태
 > - (Testcontainers를 쓰는 팀) 로컬에 Docker Desktop. 스테이징 배포에는 Docker를 쓰지 않습니다
-> 🖥️ **슬라이드 덱(45장, 발표자 노트 포함)**: https://claude.ai/artifact/LvvMiWcYjq4uLrkB72hBEM — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
+> 🖥️ **슬라이드 덱(46장, 발표자 노트 포함)**: https://claude.ai/artifact/LvvMiWcYjq4uLrkB72hBEM — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
 
 ---
 
@@ -1319,6 +1319,70 @@ powershell -ExecutionPolicy Bypass -File .\scripts\register-backend-task.ps1 -Ro
 
 5. 확인: `Get-ScheduledTask -TaskName EduHubBackend | Select-Object TaskName, State` → `Ready` (jar가 아직 없으므로 실행 중이 아닌 것이 정상)
 6. ②의 **Runner check**를 다시 실행해 `2. Prerequisites`까지 ✅인지 봅니다
+
+**`EduHubBackend` 작업 관리 명령 모음** (스테이징 PC, **관리자 PowerShell**)
+
+> 💡 `EduHubBackend`는 **백엔드(`java -jar`)를 띄우는 작업**입니다. **러너는 작업 스케줄러에 올리지 않고** ②의 `config.cmd`에서 Windows 서비스로 띄웁니다. `run.cmd`로 띄운 러너를 서비스로 바꾸려면 러너 폴더에서 `.\config.cmd remove --token <제거 토큰>` 후 `.\config.cmd`를 다시 실행해 서비스 질문에 `Y`로 답합니다 (토큰은 Settings → Actions → Runners의 화면에서 새로 받는다).
+
+| 하려는 것 | PowerShell | (참고) `schtasks` 명령 |
+|---|---|---|
+| **있는지·상태 확인** | `Get-ScheduledTask -TaskName EduHubBackend -ErrorAction SilentlyContinue \| Select-Object TaskName, State` | `schtasks /query /tn EduHubBackend` |
+| 자세히 (계정, 실행 명령, 마지막 실행 결과) | `Get-ScheduledTask -TaskName EduHubBackend \| Select-Object -ExpandProperty Actions`<br>`Get-ScheduledTaskInfo -TaskName EduHubBackend` | `schtasks /query /tn EduHubBackend /v /fo LIST` |
+| **시작** | `Start-ScheduledTask -TaskName EduHubBackend` | `schtasks /run /tn EduHubBackend` |
+| **중지** (실행 중인 `java`도 함께 종료) | `Stop-ScheduledTask -TaskName EduHubBackend` | `schtasks /end /tn EduHubBackend` |
+| 잠시 사용 안 함 / 다시 사용 (재부팅해도 안 켜지게) | `Disable-ScheduledTask -TaskName EduHubBackend`<br>`Enable-ScheduledTask -TaskName EduHubBackend` | `schtasks /change /tn EduHubBackend /disable` (`/enable`) |
+| **제거** | `Stop-ScheduledTask -TaskName EduHubBackend; Unregister-ScheduledTask -TaskName EduHubBackend -Confirm:$false` | `schtasks /end /tn EduHubBackend` 후 `schtasks /delete /tn EduHubBackend /f` |
+| **등록** | 위 4의 `register-backend-task.ps1` (아래 "스크립트 없이 등록"도 가능) | (권장하지 않음: `schtasks /create`는 **시작 위치(작업 폴더)를 정할 수 없어** 백엔드가 `config\application.properties`를 못 읽는다) |
+
+`State` 값 읽는 법: `Ready` = 등록됨·지금은 안 돎, `Running` = 백엔드 실행 중, `Disabled` = 사용 안 함. 없으면 아무것도 출력되지 않습니다.
+
+**실제로 백엔드가 떠 있는지**까지 확인
+
+```powershell
+Get-ScheduledTask -TaskName EduHubBackend | Select-Object TaskName, State     # Running인가
+Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue |
+  Select-Object LocalPort, OwningProcess                                     # 8080을 듣는 프로세스
+Invoke-RestMethod http://localhost:8080/api/health                           # status: UP
+Get-Content C:\eduhub-staging\backend\logs\eduhub.log -Tail 30               # 안 뜨면 원인 (ERROR 줄)
+```
+
+- `Get-ScheduledTaskInfo`의 `LastTaskResult`가 `0`이 아니면 마지막 실행이 실패한 것입니다. 원인은 위 로그 파일에 있습니다
+- `current.jar`가 아직 없으면(첫 배포 전) `Start-ScheduledTask`를 해도 곧바로 끝납니다. 정상입니다
+
+**다시 등록하기** (계정·경로를 바꿨을 때): 제거 → 등록 → 시작
+
+```powershell
+Stop-ScheduledTask -TaskName EduHubBackend -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName EduHubBackend -Confirm:$false -ErrorAction SilentlyContinue
+powershell -ExecutionPolicy Bypass -File .\scripts\register-backend-task.ps1 -Root C:\eduhub-staging\backend -User eduhub-runner
+Start-ScheduledTask -TaskName EduHubBackend      # current.jar가 있을 때만 의미가 있다
+```
+
+<details>
+<summary>스크립트 없이 명령으로 등록하기 (<code>register-backend-task.ps1</code>과 같은 내용)</summary>
+
+```powershell
+$Root = 'C:\eduhub-staging\backend'
+$User = 'eduhub-runner'                                   # 러너가 도는 계정 (Runner check 1단계의 Account)
+$Java = (Get-Command java.exe).Source                     # JDK 21 이상의 java.exe
+New-Item -ItemType Directory -Force -Path "$Root\releases", "$Root\logs", "$Root\config" | Out-Null
+
+$action   = New-ScheduledTaskAction -Execute $Java `
+              -Argument "-jar `"$Root\current.jar`" --spring.profiles.active=staging --logging.file.name=`"$Root\logs\eduhub.log`"" `
+              -WorkingDirectory $Root                     # 작업 폴더: config\application.properties를 여기서 읽는다
+$trigger  = New-ScheduledTaskTrigger -AtStartup           # PC가 켜질 때
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
+              -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+$cred     = Get-Credential -UserName $User -Message "Password of $User"
+Register-ScheduledTask -TaskName EduHubBackend -Action $action -Trigger $trigger -Settings $settings `
+  -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Limited -Force
+
+Get-ScheduledTask -TaskName EduHubBackend | Select-Object TaskName, State     # Ready
+```
+
+</details>
+
+> ⚠️ 이 명령들은 Windows 기본 `ScheduledTasks` 모듈과 `schtasks.exe`의 것이며, 이 교재 환경에서는 Windows가 없어 **실행해 보지 못했습니다.** 다른 계정으로 등록한 작업은 관리자 권한이 있어야 보이거나 멈출 수 있습니다.
 
 작업 스케줄러에 `EduHubBackend` 작업이 생기고, PC가 켜지면 `java -jar C:\eduhub-staging\backend\current.jar --spring.profiles.active=staging`을 실행합니다(죽으면 1분 뒤 다시 시작). 처음에는 jar가 없으므로 7-2의 첫 배포가 jar를 놓고 작업을 시작합니다.
 
