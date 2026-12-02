@@ -514,6 +514,26 @@ for await (const message of query({
 
 CI나 사내 서버에서 테스트가 실패하면, 결과 XML과 코드를 **Claude가 스스로 찾아 읽고** 원인과 수정 방향을 보고하는 작은 도구입니다. 무엇을 읽어야 할지 미리 정하기 어려우므로 Agent SDK가 맞는 일입니다 (위 "어느 쪽을 고를까" 표). 코드는 고치지 않습니다.
 
+**어디에 두나**: 앱 코드와 섞지 않고, 저장소 루트의 **`tools/`** 아래에 도구마다 폴더를 하나씩 둡니다. `tools/test-doctor/`는 자기 `package.json`과 `node_modules`를 가진 **독립된 작은 Node.js 프로젝트**입니다.
+
+```text
+eduhub/
+├── backend/                 ← Spring Boot 앱 (Gradle)
+├── frontend/                ← MFE 앱 (npm workspaces: apps/*, packages/*)
+├── scripts/                 ← 파일 하나짜리 실행 스크립트 (deploy-backend.ps1, seed-10k.sql …)
+└── tools/                   ← 개발·운영을 돕는 작은 프로그램 (자기 의존성을 가짐)
+    ├── test-doctor/         ← 이 예제 (Agent SDK)
+    │   ├── package.json
+    │   ├── package-lock.json   ← 커밋한다 (CI에서 npm ci)
+    │   └── index.mjs
+    └── release-notes/       ← 7-1의 릴리스 노트 봇도 같은 방식으로
+```
+
+- `tools/`에 넣는 것은 **도구**입니다. 백엔드·프론트엔드 **앱 코드는 원래 자리**(`backend/`, `frontend/`)에 그대로 둡니다. 백엔드를 다루는 도구든 프론트를 다루는 도구든 도구라면 `tools/` 아래에 모읍니다
+- `frontend/`의 npm workspaces에 넣지 **않습니다**. 넣으면 Agent SDK 같은 도구 의존성이 화면 앱의 설치·빌드에 섞입니다
+- `scripts/`(파일 하나, 설치할 의존성 없음)와 `tools/`(의존성이 있는 작은 프로젝트)를 나누면 찾기 쉽습니다. 이름은 팀이 정하면 되고, 정한 것은 `CLAUDE.md`에 한 줄 적어 Claude도 같은 곳에 만들게 합니다
+- 루트 `.gitignore`의 `node_modules/`가 `tools/*/node_modules`도 막아 줍니다
+
 ```json
 // tools/test-doctor/package.json
 {
