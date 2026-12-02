@@ -18,7 +18,7 @@
 > - GitHub 저장소의 **Settings에 접근할 수 있는 권한**(팀에서 한 명 이상, 보통 저장소 관리자)
 > - 로컬에서 `cd backend && ./gradlew test`, `cd frontend && npm test`가 통과하는 상태
 > - (Testcontainers를 쓰는 팀) 로컬에 Docker Desktop. 스테이징 배포에는 Docker를 쓰지 않습니다
-> 🖥️ **슬라이드 덱(44장, 발표자 노트 포함)**: https://claude.ai/artifact/LvvMiWcYjq4uLrkB72hBEM — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
+> 🖥️ **슬라이드 덱(45장, 발표자 노트 포함)**: https://claude.ai/artifact/LvvMiWcYjq4uLrkB72hBEM — 처음에는 만든 사람만 볼 수 있으며, 다른 사람에게 보여주려면 덱의 공유 메뉴에서 공유해야 합니다. PowerPoint(.pptx)·PDF로 내려받을 수 있습니다.
 
 ---
 
@@ -1948,6 +1948,172 @@ git switch main
 > 💡 **Re-run으로 되돌리기**: 예전에 성공한 실행을 **Re-run all jobs** 하면 그 실행의 커밋으로 다시 빌드·배포됩니다(승인 필요). 다만 `changes`가 그때 바뀐 앱만 고르므로 다른 앱은 따라가지 않고, `main`의 코드는 그대로라 ④의 문제가 같이 남습니다. 이 교재 환경에서는 Re-run 동작을 실행해 보지 못했으니, 런북의 기본 방법은 A와 B로 둡니다.
 
 > ✅ ③의 폴더 표는 `deploy-frontend.sh`(PowerShell 스크립트와 같은 논리)로 배포·롤백을 차례로 실행한 결과입니다. 6회차 Step 4에서 "백엔드 재시작 없이 롤백하면 이전 화면이 나온다"도 확인했습니다. Actions 화면의 메뉴 이름(Run workflow, Review deployments, Disable workflow)은 GitHub 화면 기준이며 실제 실행은 이 환경에서 해 보지 못했습니다.
+
+### 7-5. (참고) 또 다른 구성: CI는 GitHub Actions, CD는 Jenkins(웹훅)
+
+이미 사내에 **Jenkins를 운영하는 회사**라면 이렇게 나눠 쓰는 경우가 많습니다.
+
+- **CI**: 지금처럼 GitHub Actions의 `ci.yml`이 **PR 이벤트**(`pull_request`)로 테스트·빌드하고, 필수 상태 체크(Step 5)로 병합을 막는다 → **바뀌는 것 없음**
+- **CD**: `main`에 병합되면 GitHub가 **웹훅(Webhook)**으로 사내 Jenkins에 "push가 있었다"고 알리고, Jenkins가 `Jenkinsfile.deploy`대로 빌드 → 승인 → 스테이징 PC에 배포한다
+
+**웹훅이란**: 어떤 일이 생겼을 때 GitHub가 **미리 등록한 주소로 HTTP 요청(POST)을 보내 알려 주는 것**입니다. 받는 쪽(Jenkins)이 계속 물어볼 필요 없이 즉시 시작할 수 있습니다. 반대로, **GitHub가 Jenkins에 접속할 수 있어야** 합니다 (아래 ⚠️).
+
+```mermaid
+flowchart TB
+    DEV["👤 개발자"]
+
+    subgraph GH["☁️ GitHub"]
+        direction LR
+        CI["CI: ci.yml<br/>on: pull_request<br/>GitHub 러너에서 테스트·빌드"]
+        REPO["main 브랜치<br/>Jenkinsfile.deploy"]
+        HOOK{{"Webhook<br/>push 이벤트"}}
+        REPO --> HOOK
+    end
+
+    subgraph JEN["🏢 사내 Jenkins"]
+        direction LR
+        JC["컨트롤러<br/>/github-webhook/"]
+        JB["빌드 에이전트<br/>bootJar → eduhub-SHA.jar"]
+        AP{{"input 단계<br/>👤 배포 승인"}}
+        JC --> JB --> AP
+    end
+
+    subgraph PC["🏢 스테이징 PC (Windows)"]
+        direction LR
+        JA["Jenkins 에이전트<br/>레이블 eduhub-staging"]
+        PS["deploy-backend.ps1"]
+        TASK["작업 스케줄러<br/>EduHubBackend"]
+        BE["java -jar current.jar :8080"]
+        JA --> PS --> TASK --> BE
+    end
+
+    DEV -- "① PR" --> CI
+    CI -. "✓ 필수 체크 → 병합 가능" .-> DEV
+    DEV -- "② main에 병합" --> REPO
+    HOOK -- "③ HTTPS POST<br/>(사내로 들어오는 연결)" --> JC
+    AP -- "④ 배포 stage" --> JA
+```
+
+| 번호 | 무엇이 | 어디서 |
+|---|---|---|
+| ① CI | PR을 열면 `ci.yml`이 테스트·빌드, 필수 체크가 통과해야 병합 가능 (지금과 같음) | GitHub 러너 |
+| ② | `main`에 병합 = `main`에 push 이벤트 | GitHub |
+| ③ 웹훅 | GitHub가 `https://<Jenkins 주소>/github-webhook/`로 POST. Jenkins는 저장소를 확인해 **`main`이 바뀌었을 때만** 잡을 시작 | GitHub → 사내 Jenkins |
+| ④ 배포 | Jenkins가 빌드 에이전트에서 jar를 한 번 빌드 → `input` 단계에서 승인자가 **배포** 버튼 → 스테이징 PC의 Jenkins 에이전트가 `deploy-backend.ps1` 실행 (작업 스케줄러·스모크 테스트·자동 복구는 7-2와 같음) | 사내 Jenkins → 스테이징 PC |
+
+**이 교재의 방식(A)과 비교**
+
+| 비교 | A. Actions CD + self-hosted runner (7-1~7-4) | B. Jenkins CD + 웹훅 (이 절) |
+|---|---|---|
+| 시작 신호 | GitHub 안의 push 이벤트 → 러너가 **가져감** | GitHub가 Jenkins로 **보냄**(웹훅) |
+| 네트워크 | 스테이징 PC → GitHub, **바깥으로만** (443) | GitHub → Jenkins, **사내로 들어오는** 연결 필요 |
+| 파이프라인 정의 | `.github/workflows/deploy-*.yml` | 저장소의 `Jenkinsfile.deploy` |
+| 사람 승인 | Environment `staging` 필수 승인자 | `input` 단계 + `submitter`(승인 그룹) |
+| 비밀 값 | GitHub Environment secrets | Jenkins Credentials (**사내에만** 보관) |
+| 배포 기록 | GitHub Actions 화면 | 사내 Jenkins 화면 |
+| 스테이징 PC에 설치 | GitHub Actions runner | Jenkins 에이전트 (`agent.jar`, Java 필요) |
+| 운영 부담 | 낮음 | Jenkins 서버·플러그인 운영 |
+| 잘 맞는 곳 | 서버 운영 인력이 없는 팀, 이 교재 | 이미 Jenkins를 운영, 비밀 값·배포 기록을 사내에 둬야 하는 조직 |
+
+**① Jenkins 준비** (Jenkins 관리자)
+
+1. 플러그인: **Pipeline**, **Git**, **GitHub**(웹훅 수신 주소 `/github-webhook/` 제공), **Credentials Binding**
+2. **Credentials** 등록 (Jenkins 관리 → Credentials)
+
+   | ID | 종류 | 내용 |
+   |---|---|---|
+   | `github-readonly` | Username with password | GitHub 계정 + **읽기 전용** fine-grained 토큰 (저장소 Contents: Read) |
+   | `staging-db-url` | Secret text | `jdbc:postgresql://…/eduhub` |
+   | `staging-db` | Username with password | 스테이징 DB 계정 |
+   | `staging-jwt-secret` | Secret text | JWT 서명 키 (32바이트 이상) |
+   | `github-webhook-secret` | Secret text | 웹훅 공유 비밀 (아래 ③과 같은 값) |
+
+3. Jenkins 관리 → System → **GitHub** 항목의 고급 설정에서 **Shared secret**으로 `github-webhook-secret`을 지정합니다 (서명이 맞지 않는 웹훅은 무시)
+4. **에이전트 두 개**
+   - 빌드용: Linux 서버, JDK 21, 레이블 `linux`
+   - 스테이징 PC: Jenkins 관리 → Nodes → New Node → 레이블 **`eduhub-staging`**, 실행 방법은 에이전트가 컨트롤러에 **먼저 접속**하는 방식(inbound agent). 스테이징 PC에서 안내된 `java -jar agent.jar …` 명령을 Windows 서비스로 등록합니다. 작업 스케줄러 `EduHubBackend`(7-1 ③)는 **이 에이전트가 도는 계정**으로 등록합니다
+
+**② 저장소에 `Jenkinsfile.deploy`** (7-2의 `deploy-backend.yml`과 같은 일)
+
+```groovy
+// Jenkinsfile.deploy — main에 병합되면 웹훅으로 시작: 한 번 빌드 → 승인 → 스테이징 PC에 배포
+pipeline {
+  agent none
+  options {
+    disableConcurrentBuilds()                          // 배포는 한 번에 하나
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+  }
+  stages {
+    stage('Build jar') {
+      agent { label 'linux' }                          // JDK 21이 있는 빌드용 에이전트
+      steps {
+        checkout scm
+        script { env.VERSION = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim() }
+        dir('backend') {
+          sh """
+            ./gradlew bootJar
+            jar=\$(find build/libs -name '*.jar' ! -name '*-plain.jar' | head -n 1)
+            cp "\$jar" "eduhub-${env.VERSION}.jar"
+          """
+        }
+        stash name: 'jar', includes: "backend/eduhub-${env.VERSION}.jar"
+      }
+    }
+    stage('Deploy staging') {
+      input {                                           // 승인자가 버튼을 누를 때까지 대기 (에이전트를 잡지 않음)
+        message "스테이징에 배포할까요?"
+        ok '배포'
+        submitter 'eduhub-approvers'                   // 이 그룹(또는 사용자)만 승인 가능
+      }
+      agent { label 'eduhub-staging' }                 // 스테이징 PC의 Jenkins 에이전트
+      steps {
+        checkout scm                                   // scripts/deploy-backend.ps1
+        unstash 'jar'
+        withCredentials([
+          string(credentialsId: 'staging-db-url', variable: 'DB_URL'),
+          usernamePassword(credentialsId: 'staging-db', usernameVariable: 'DB_USERNAME', passwordVariable: 'DB_PASSWORD'),
+          string(credentialsId: 'staging-jwt-secret', variable: 'EDUHUB_JWT_SECRET')
+        ]) {
+          powershell '.\\scripts\\deploy-backend.ps1 -Jar (Get-Item backend\\eduhub-*.jar).FullName -Root C:\\eduhub-staging\\backend'
+        }
+      }
+    }
+  }
+}
+```
+
+- `deploy-backend.ps1`과 작업 스케줄러는 7-1 ③·7-2의 것을 **그대로** 씁니다. 바뀌는 것은 "누가 그 스크립트를 실행하나"(Actions 러너 → Jenkins 에이전트)뿐입니다
+- 비밀 값은 `withCredentials` 블록 안에서만 환경 변수로 넘어가고, 로그에는 `****`로 가려집니다
+
+**③ Jenkins 잡과 GitHub 웹훅 연결**
+
+1. Jenkins: **새로운 Item** → 이름 `eduhub-deploy-backend` → **Pipeline**
+   - Triggers(빌드 유발): **GitHub hook trigger for GITScm polling** 체크
+   - Pipeline: **Pipeline script from SCM** → SCM **Git** → Repository URL `https://github.com/<계정>/<저장소>.git`, Credentials `github-readonly`, Branch Specifier **`*/main`**, Script Path **`Jenkinsfile.deploy`**
+2. GitHub: 저장소 **Settings** → **Webhooks** → **Add webhook**
+
+   | 칸 | 값 |
+   |---|---|
+   | Payload URL | `https://<Jenkins 주소>/github-webhook/` (**끝의 `/`까지**) |
+   | Content type | `application/json` |
+   | Secret | ①-2의 `github-webhook-secret`과 같은 값 |
+   | SSL verification | Enable (HTTPS 인증서 검사) |
+   | Which events | **Just the push event** |
+   | Active | 체크 |
+
+3. 확인: Webhooks 화면의 **Recent Deliveries**에서 초록색(응답 200)인지 봅니다. `main`에 작은 변경을 병합하면 Jenkins에 빌드가 생기고 `Deploy staging` 앞에서 **승인 대기**가 되면 성공입니다
+
+> 💡 **PR 브랜치에 push해도 배포되지 않나요?** 웹훅은 모든 push마다 오지만, "GitHub hook trigger for GITScm polling"은 **잡에 설정한 저장소·브랜치(`*/main`)에 새 커밋이 있을 때만** 빌드를 시작합니다. 그래서 CD는 `main` 병합 때만 돕니다.
+
+> ⚠️ **가장 큰 걸림돌: GitHub가 사내 Jenkins에 접속할 수 있어야 합니다.** 웹훅은 **인터넷(GitHub)에서 사내로 들어오는** 요청입니다. 회사 방화벽이 막고 있으면 웹훅은 도착하지 않습니다 (Recent Deliveries에 빨간색, `timed out`). 정하는 것은 보안·네트워크 담당과 함께 합니다.
+>
+> | 회사 상황 | 방법 |
+> |---|---|
+> | Jenkins를 외부에 열 수 있다 | 리버스 프록시(HTTPS)로 **`/github-webhook/` 경로만** 공개, GitHub 웹훅 발신 IP 대역(GitHub의 `meta` API가 알려 주는 `hooks` 목록)만 허용, Shared secret 필수 |
+> | 열 수 없다 | ① Jenkins가 몇 분마다 GitHub에 **물어보는** 방식: 잡의 Triggers에서 **Poll SCM**(예: `H/5 * * * *`). 사내에서 바깥으로만 나가므로 방화벽 문제 없음, 대신 최대 몇 분 늦게 시작 ② 사내에 GitHub Enterprise Server를 둔다 ③ 이 교재의 방식 A(self-hosted runner) |
+> | 개인 실습만 | 웹훅 중계 서비스(smee.io 등)로 내 PC의 Jenkins에 전달할 수 있지만, **회사 코드·운영에는 쓰지 않습니다** |
+
+> ⚠️ 이 절은 **개념과 설정 예시**입니다. 이 교재 환경에서는 Jenkins를 설치해 웹훅·`Jenkinsfile.deploy`를 실행해 보지 못했습니다. 메뉴 이름은 Jenkins 버전·플러그인에 따라 조금 다르고, `Jenkinsfile.deploy`는 Groovy 4 파서로 **문법(괄호·따옴표)만** 검사해 통과했지만, Jenkins 단계 이름·옵션이 맞는지는 실제 Jenkins의 **Pipeline Syntax**·**Replay**로 한 번 확인한 뒤 씁니다. 프론트 배포(7-3)도 같은 방식으로 `Jenkinsfile.deploy-frontend`를 만들 수 있습니다.
 
 ---
 
