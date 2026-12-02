@@ -231,7 +231,77 @@ jobs:
 - 일정(`schedule`)은 **기본 브랜치**의 워크플로우만 돕니다. 공개 저장소는 60일 동안 활동이 없으면 GitHub가 일정을 멈춥니다
 - 자동화 결과는 기본으로 **실행 로그**에 남습니다. PR·이슈에 남기려면 프롬프트로 지시하고 그 도구를 `--allowedTools`로 허용합니다 (Step 4)
 
-**⑤ 주요 입력값** (`with:`)
+**⑤ 결과는 어디서 확인하나**
+
+`@claude`로 부르든 `prompt`로 자동 실행하든 Claude는 **GitHub 러너에서** 일하므로, 결과는 내 터미널이 아니라 **GitHub 화면**에 남습니다. 어디에 남는지는 요청 방식에 따라 다릅니다.
+
+| 요청 | 결과가 남는 곳 | 찾아가는 법 |
+|---|---|---|
+| PR·이슈 코멘트에 `@claude` (질문) | 같은 PR·이슈의 대화에 **`claude[bot]`의 코멘트 하나**. 처음에는 "작업 중"과 진행 체크리스트, 끝나면 **같은 코멘트가 답으로 바뀐다** (새 코멘트를 여러 개 달지 않음) | PR의 **Conversation** 탭, 이슈 본문 아래. GitHub 알림(🔔)·메일로도 온다 |
+| **열린 PR**에서 `@claude` "고쳐줘" | 그 **PR 브랜치에 커밋**이 추가되고, 코멘트에 무엇을 바꿨는지 요약 | PR의 **Commits**·**Files changed** 탭. 그 커밋으로 CI가 다시 돈다 |
+| **이슈**(또는 닫힌 PR)에서 `@claude` "구현해줘" | **새 브랜치**(`claude/…`로 시작)에 커밋하고, 코멘트에 **PR 만들기 링크**(Create PR) | 코멘트의 링크를 눌러 **사람이** PR을 만든다 (Claude는 PR을 만들거나 병합하지 않음). 브랜치 목록에서도 `claude/`로 찾는다 |
+| `prompt` 자동화 (아무 지시 없음) | **Actions 실행 기록의 로그**에만 | 저장소 **Actions** 탭 → 왼쪽에서 워크플로우(예: `Daily Report`) → 실행 기록 → 잡 → Claude 단계를 펼친다 |
+| `prompt` 자동화 + "코멘트로 남겨" + 도구 허용 (5장 Step 4) | PR의 **줄 단위(인라인) 코멘트**와 **요약 코멘트** | PR의 **Files changed** 탭(해당 줄), **Conversation** 탭 |
+| 위에 `track_progress: true`를 더하면 | PR에 **진행 체크리스트 코멘트**가 생기고 끝나면 "완료"로 바뀐다 | PR의 **Conversation** 탭 |
+| 실패했을 때 | 실행 기록에 빨간 ✕. 원인은 그 단계의 로그 | **Actions** 탭 → 빨간 ✕ 실행 → 잡 → 단계 펼치기 (7회차 Runner check와 같은 방법) |
+
+> 💡 **실행 기록 로그에는 요약만** 나옵니다. Claude가 실행한 도구와 그 결과까지 전부 보는 `show_full_output: true`는 **비밀 값이 그대로 찍힐 수 있고, 공개 저장소에서는 누구나 로그를 볼 수 있어** 기본으로 꺼져 있습니다. 문제를 찾을 때만 비공개 저장소에서 잠깐 켭니다. 실행 화면의 **Summary**에 Claude 보고서를 띄우는 `display_report: true`도 같은 이유로 기본은 꺼져 있고, 믿을 수 있는 입력에만 씁니다.
+
+**결과를 다음 단계에서 쓰기** (`outputs`): 액션은 결과를 출력값으로도 내보냅니다. 다른 단계에서 받아 판단하거나, 실행 화면의 Summary에 **우리가 정한 형식으로** 남길 수 있습니다.
+
+| 출력값 | 내용 |
+|---|---|
+| `conclusion` | `success` 또는 `failure` (같은 값은 GitHub 기본 기능 `steps.<id>.outcome`으로도 얻는다. 아래 예는 그쪽을 씀) |
+| `structured_output` | `claude_args`에 `--json-schema`를 주면, 그 형식의 JSON 결과 |
+| `branch_name` | Claude가 만든 브랜치 이름 (코드를 고친 경우) |
+| `session_id` | 이 대화를 이어 갈 때 쓰는 세션 ID |
+| `execution_file` | 실행 기록 파일 경로 (러너 안) |
+
+```yaml
+# .github/workflows/flaky-check.yml — CI가 실패하면 불안정한(flaky) 테스트인지 판단해 Summary에 남긴다
+name: Flaky check
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+permissions:
+  contents: read
+  actions: read          # 실패한 CI 로그 읽기
+  id-token: write
+jobs:
+  check:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            실행 ${{ github.event.workflow_run.id }}의 실패 로그를 보고 불안정한(flaky) 테스트인지 판단해줘.
+          claude_args: |
+            --max-turns 10
+            --json-schema '{"type":"object","properties":{"is_flaky":{"type":"boolean"},"summary":{"type":"string"}},"required":["is_flaky","summary"]}'
+      - name: 결과를 Summary에 남기기
+        if: always()
+        env:
+          OUTCOME: ${{ steps.claude.outcome }}               # 단계 결과: success / failure (GitHub 기본 기능)
+          RESULT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          {
+            echo "### Claude 판단 ($OUTCOME)"
+            echo "- flaky: $(echo "$RESULT" | jq -r '.is_flaky')"
+            echo "- 이유: $(echo "$RESULT" | jq -r '.summary')"
+          } >> "$GITHUB_STEP_SUMMARY"
+```
+
+- `$GITHUB_STEP_SUMMARY`에 쓴 내용은 실행 기록 화면 맨 위 **Summary**에 표로 보입니다. Claude의 문장을 그대로 띄우는 대신, **우리가 고른 값만** 정해진 형식으로 보여 줍니다
+- `workflow_run`으로 시작하는 워크플로우는 **기본 브랜치에 있어야** 동작합니다
+
+> 💡 **비용·사용량은 어디서**: 실행 시간은 저장소 **Settings → Billing**(또는 조직의 사용량 화면)의 Actions 항목, 토큰 사용량은 키를 만든 **Claude Console**의 사용량 화면에서 봅니다.
+
+**⑥ 주요 입력값** (`with:`)
 
 | 입력 | 뜻 |
 |---|---|
@@ -246,7 +316,7 @@ jobs:
 
 > ⚠️ **인터넷의 예전 예제**(`@beta`, `direct_prompt`, `mode`, `model`, `max_turns`, `allowed_tools`, `custom_instructions`)는 v1에서 바뀌었습니다: `@beta` → `@v1`, `direct_prompt` → `prompt`, `mode`는 삭제(자동 판단), `model`·`max_turns`·`allowed_tools`는 `claude_args`의 `--model`·`--max-turns`·`--allowedTools`, `custom_instructions`는 `--append-system-prompt`.
 
-**⑥ 권한 정리** (`permissions:`)
+**⑦ 권한 정리** (`permissions:`)
 
 | 용도 | contents | pull-requests | issues | id-token | actions |
 |---|---|---|---|---|---|
@@ -256,7 +326,7 @@ jobs:
 
 `id-token: write`는 액션이 **Claude GitHub App으로 인증**할 때 필요합니다. 빠지면 코멘트를 쓰지 못합니다.
 
-**⑦ 보안·비용** (1-3의 통제와 함께)
+**⑧ 보안·비용** (1-3의 통제와 함께)
 
 - 실행할 수 있는 사람: 쓰기 권한자만. 봇은 기본 거부(`allowed_bots`로 명시해야 허용), **포크 PR은 기본 거부**
 - `.claude/`, `CLAUDE.md`, `.mcp.json`은 PR에서 바뀌어도 **기본 브랜치의 것**을 씁니다 (PR로 규칙을 몰래 바꿔 실행하는 것을 막음)
@@ -264,7 +334,7 @@ jobs:
 - Claude는 **PR을 직접 만들거나 병합하지 않습니다.** 승인·병합은 사람 (7회차 브랜치 규칙)
 - 비용 = GitHub Actions 실행 시간 + API 토큰. `--max-turns`, `timeout-minutes`, 변경 파일만 보게 하는 프롬프트, 짧은 `CLAUDE.md`로 줄입니다
 
-**⑧ 자주 겪는 문제**
+**⑨ 자주 겪는 문제**
 
 | 증상 | 확인할 것 |
 |---|---|
